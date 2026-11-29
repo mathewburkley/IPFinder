@@ -768,7 +768,7 @@ namespace IPFinder
         List<Device> snapshot = new List<Device>();
         DateTime scanStart, lastSlow = DateTime.MinValue, lastAdapter = DateTime.MinValue, toastUntil = DateTime.MinValue;
         int lastVersion = -1;
-        bool closing, busyConnecting;
+        bool closing, busyConnecting, closeAfterConnect;
         Rectangle alsoRect;
         readonly Stopwatch clock = Stopwatch.StartNew();
         double lastTick;
@@ -1129,6 +1129,7 @@ namespace IPFinder
                 BeginInvoke((Action)(() =>
                 {
                     busyConnecting = false;
+                    if (closeAfterConnect) { Close(); return; }
                     if (!err) connectedKey = key;
                     ShowToast(msg, err);
                     UpdateAll();
@@ -1158,6 +1159,13 @@ namespace IPFinder
         void OnClosingForm(object sender, FormClosingEventArgs e)
         {
             if (closing) return;
+            if (busyConnecting)
+            {
+                closeAfterConnect = true;
+                e.Cancel = true;
+                Hide();
+                return;
+            }
             closing = true;
             anim.Stop();
             Hide();
