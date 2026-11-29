@@ -1,0 +1,54 @@
+# Builds IPFinder.exe on every push to main and publishes it as a GitHub Release.
+# The version comes from Program.cs, the notes from that version's section in CHANGELOG.md.
+# If that version was already released (someone forgot to bump it), nothing is published.
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write   # needed to create releases
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version and release notes
+        id: info
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = (Select-String -Path Program.cs -Pattern 'Version = "([^"]+)"').Matches[0].Groups[1].Value
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+          gh release view "v$version" *> $null
+          if ($LASTEXITCODE -eq 0) {
+            "exists=true" >> $env:GITHUB_OUTPUT
+            Write-Host "v$version is already released. Bump Version in Program.cs to publish a new one."
+          } else {
+            "exists=false" >> $env:GITHUB_OUTPUT
+          }
+
+          # Lines between "## <version> " and the next "## " heading in CHANGELOG.md
+          $notes = @(); $inside = $false
+          foreach ($line in Get-Content CHANGELOG.md -Encoding UTF8) {
+            if ($line.StartsWith("## ")) { $inside = $line.StartsWith("## $version ") ; continue }
+            if ($inside) { $notes += $line }
+          }
+          if ($notes.Count -eq 0) { $notes = @("See CHANGELOG.md.") }
+          $notes -join "`n" | Out-File notes.md -Encoding utf8
+          exit 0
+
+      - name: Build
+        if: steps.info.outputs.exists == 'false'
+        run: dotnet build -c Release
+
+      - name: Publish release
+        if: steps.info.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v${{ steps.info.outputs.version }}" bin/Release/net48/IPFinder.exe --title "IP Finder ${{ steps.info.outputs.version }}" --notes-file notes.md --target ${{ github.sha }} --latest

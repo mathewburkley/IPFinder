@@ -17,6 +17,13 @@ laptop's network settings**. It works on any IP range.
 - **Default login** panel shows the common default username/password for the detected
   maker, from an editable list (see below).
 
+## Download
+
+Get the newest **IPFinder.exe** from
+[Releases → Latest](https://github.com/mathewburkley/IPFinder/releases/latest), then
+right-click it → **Run as administrator**. It's one file; nothing to install.
+See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
+
 ## Requirements
 
 - Windows 10 version 2004 or newer, or Windows 11 (older Windows: factory-default check only).
@@ -56,8 +63,9 @@ password on first login.
 
 ## Status
 
-Built and tested in a demo harness. **Not yet tested against real hardware** or on a real
-Windows laptop. The .exe is not code-signed, so Windows SmartScreen may warn on first run.
+Tested on a real Windows laptop with Axis cameras. Other makers haven't been tried on real
+hardware yet. The .exe is not code-signed, so Windows SmartScreen may warn on first run
+(click **More info** → **Run anyway**).
 
 ## Handy flags
 
