@@ -1118,6 +1118,7 @@ namespace IPFinder
                             if (mine == null) throw new Exception("Couldn't find a free address next to " + ip);
                             var e2 = NetConfig.Apply(cur, mine);
                             if (e2 != null) throw new Exception(e2);
+                            table.AddOwnIp(mine);
                             NetConfig.AppliedFor = ip;
                             NetConfig.WaitForAddress(a.Id, mine, 10000);
                         }

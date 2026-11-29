@@ -350,6 +350,17 @@ namespace IPFinder
             }
         }
 
+        // The laptop got a new address (Connect). Remember it's ours, and forget any device "looking for" it.
+        public void AddOwnIp(string ip)
+        {
+            lock (L)
+            {
+                OwnIps.Add(ip);
+                foreach (var x in d.Values) x.Looking.Remove(ip);
+                version++;
+            }
+        }
+
         Device Get(string mac)
         {
             Device x;
@@ -421,7 +432,7 @@ namespace IPFinder
         {
             lock (L)
             {
-                if (Skip(mac, null) || !U.IsUsableHostIp(ip)) return;
+                if (Skip(mac, null) || !U.IsUsableHostIp(ip) || OwnIps.Contains(ip)) return;   // asking for the laptop isn't useful info
                 var x = Get(mac);
                 if (x.IpSeen.ContainsKey(ip)) return;
                 x.Looking[ip] = DateTime.Now;
