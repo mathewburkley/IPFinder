@@ -950,10 +950,15 @@ namespace IPFinder
             var logs = new ToolStripMenuItem("Open log folder");
             logs.Click += (s, e) => { try { Process.Start("explorer.exe", "\"" + Log.Dir + "\""); } catch { } };
             var about = new ToolStripMenuItem("About IP Finder");
-            about.Click += (s, e) => MessageBox.Show(this,
-                "IP Finder " + Program.Version + "\n\nFinds the IP address of a camera, panel or controller plugged into this laptop. You don't need to change any network settings.\n\n" +
-                "It listens for the device's own announcements (ARP, DHCP, ONVIF, mDNS, UPnP, LLDP) using Windows' built-in packet monitor, and checks common factory-default addresses.",
-                "About IP Finder", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            about.Click += (s, e) =>
+            {
+                var news = Program.WhatsNew();
+                MessageBox.Show(this,
+                    "IP Finder " + Program.Version + "\n\nFinds the IP address of a camera, panel or controller plugged into this laptop. You don't need to change any network settings.\n\n" +
+                    "It listens for the device's own announcements (ARP, DHCP, ONVIF, mDNS, UPnP, LLDP) using Windows' built-in packet monitor, and checks common factory-default addresses." +
+                    (news.Length > 0 ? "\n\nWhat's new in " + Program.Version + ":\n" + news : ""),
+                    "About IP Finder", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            };
             menu.Items.Add(restore); menu.Items.Add(credsItem); menu.Items.Add(logs); menu.Items.Add(new ToolStripSeparator()); menu.Items.Add(about);
             menu.Show(moreBtn, new Point(moreBtn.Width - Theme.S(230), moreBtn.Height + Theme.S(2)));
         }

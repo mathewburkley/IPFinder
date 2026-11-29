@@ -10,7 +10,28 @@ namespace IPFinder
 {
     static class Program
     {
-        public const string Version = "1.0";
+        public const string Version = "1.1";   // bump on every push, and add a CHANGELOG.md section (see AGENTS.md)
+
+        // This version's notes from CHANGELOG.md (embedded in the .exe), for Help → About.
+        public static string WhatsNew()
+        {
+            try
+            {
+                using (var s = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("CHANGELOG.md"))
+                using (var r = new System.IO.StreamReader(s))
+                {
+                    var lines = r.ReadToEnd().Split('\n').Select(l => l.TrimEnd('\r'));
+                    var section = lines.SkipWhile(l => !l.StartsWith("## " + Version + " "))   // find "## 1.1 (date)"
+                                       .Skip(1)
+                                       .TakeWhile(l => !l.StartsWith("## "))                  // stop at the next version
+                                       .Where(l => l.Trim().Length > 0)
+                                       .Select(l => l.StartsWith("### ") ? "\n" + l.Substring(4) + ":"      // "### Fixed" -> "Fixed:"
+                                                  : l.StartsWith("- ") ? "• " + l.Substring(2) : l);     // "- x" -> "• x"
+                    return string.Join("\n", section).Trim();
+                }
+            }
+            catch { return ""; }
+        }
         [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
 
         static bool IsAdmin()

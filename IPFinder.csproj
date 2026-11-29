@@ -17,6 +17,10 @@
     <EmbeddedResource Include="oui.gz">
       <LogicalName>oui.gz</LogicalName>
     </EmbeddedResource>
+    <!-- So Help → About can show what's new in this version. -->
+    <EmbeddedResource Include="CHANGELOG.md">
+      <LogicalName>CHANGELOG.md</LogicalName>
+    </EmbeddedResource>
   </ItemGroup>
 
 </Project>
