@@ -1456,27 +1456,31 @@ namespace IPFinder
                 if (cur != null && cur.Index >= 0) idx = cur.Index;
                 if (idx < 0) return "Adapter not found.";
 
-                int rc;
                 if (get("dhcp") == "1" || addrs.Count == 0)
-                    rc = Netsh("interface ipv4 set address name=" + idx + " source=dhcp");
+                {
+                    if (Netsh("interface ipv4 set address name=" + idx + " source=dhcp") != 0)
+                        return "Windows refused to switch the adapter back to DHCP (see log).";
+                }
                 else
                 {
                     var p = addrs[0].Split('/');
-                    rc = Netsh("interface ipv4 set address name=" + idx + " source=static address=" + p[0] + " mask=" + p[1] + " gateway=" + (gw ?? "none"));
-                    if (rc != 0) return "Windows refused to restore the primary address.";
+                    if (Netsh("interface ipv4 set address name=" + idx + " source=static address=" + p[0] + " mask=" + p[1] + " gateway=" + (gw ?? "none")) != 0)
+                        return "Windows refused to restore the primary address.";
                     foreach (var extra in addrs.Skip(1))
                     {
                         var q = extra.Split('/');
                         if (Netsh("interface ipv4 add address name=" + idx + " address=" + q[0] + " mask=" + q[1]) != 0)
                             return "Couldn't restore address " + q[0] + ". The backup was kept.";
                     }
-                    foreach (var gateway in lines.Where(l => l.StartsWith("gw=")).Skip(1))
+                    foreach (var line in lines.Where(l => l.StartsWith("gw=")).Skip(1))
                     {
-                        if (Netsh("interface ipv4 add route prefix=0.0.0.0/0 interface=" + idx + " nexthop=" + gateway.Substring(3)) != 0)
-                            return "Couldn't restore gateway " + gateway.Substring(3) + ". The backup was kept.";
+                        var gateway = line.Substring(3);
+                        // An earlier restore attempt may have added this route already, and "add" fails on a duplicate.
+                        Netsh("interface ipv4 delete route prefix=0.0.0.0/0 interface=" + idx + " nexthop=" + gateway);
+                        if (Netsh("interface ipv4 add route prefix=0.0.0.0/0 interface=" + idx + " nexthop=" + gateway) != 0)
+                            return "Couldn't restore gateway " + gateway + ". The backup was kept.";
                     }
                 }
-                if (rc != 0) return "Windows refused to restore settings (see log).";
                 File.Delete(StateFile);
                 AppliedIp = null; AppliedFor = null;
                 return null;
