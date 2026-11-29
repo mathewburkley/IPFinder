@@ -1375,33 +1375,40 @@ namespace IPFinder
     // ------------------------------------------------------------------ temporary laptop IP (Connect button)
     static class NetConfig
     {
-        static string StateFile
+        static string Folder
         {
-            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "IPFinder", "restore.txt"); }
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "IPFinder"); }
         }
+
+        // One backup file per adapter: restore-<adapter id>.txt. (Older versions used a single restore.txt; it matches too.)
+        static string[] BackupFiles()
+        {
+            try { return Directory.Exists(Folder) ? Directory.GetFiles(Folder, "restore*.txt") : new string[0]; }
+            catch { return new string[0]; }
+        }
+
         public static bool DemoMode;
-        public static bool Pending { get { if (DemoMode) return DemoScanner.FakePending; try { return File.Exists(StateFile); } catch { return false; } } }
+        public static bool Pending { get { if (DemoMode) return DemoScanner.FakePending; return BackupFiles().Length > 0; } }
         public static string AppliedIp;
         public static string AppliedFor;
+        static string appliedId;   // the adapter AppliedIp was set on
 
         static int Netsh(string args) { string o; return Proc.Run(Proc.Netsh, args, 20000, out o); }
 
         public static void Save(AdapterInfo a)
         {
-            if (Pending)
-            {
-                if (!File.ReadAllLines(StateFile).Contains("id=" + a.Id, StringComparer.OrdinalIgnoreCase))
-                    throw new InvalidOperationException("Restore the previous adapter before changing this one.");
-                return;
-            }
+            // If this adapter already has a backup, keep it: it holds the ORIGINAL settings from the first change.
+            foreach (var f in BackupFiles())
+                if (File.ReadAllLines(f).Contains("id=" + a.Id, StringComparer.OrdinalIgnoreCase)) return;
             var sb = new StringBuilder();
             sb.AppendLine("id=" + a.Id);
+            sb.AppendLine("name=" + a.Name);
             sb.AppendLine("idx=" + a.Index);
             sb.AppendLine("dhcp=" + (a.Dhcp ? "1" : "0"));
             foreach (var kv in a.Addrs) if (!U.IsLinkLocal(kv.Key)) sb.AppendLine("addr=" + kv.Key + "/" + kv.Value);
             foreach (var g in a.Gateways) sb.AppendLine("gw=" + g);
-            Directory.CreateDirectory(Path.GetDirectoryName(StateFile));
-            File.WriteAllText(StateFile, sb.ToString());
+            Directory.CreateDirectory(Folder);
+            File.WriteAllText(Path.Combine(Folder, "restore-" + a.Id + ".txt"), sb.ToString());
             Log.Write("saved adapter settings: " + sb.ToString().Replace(Environment.NewLine, "; "));
         }
 
@@ -1439,22 +1446,36 @@ namespace IPFinder
             int rc = Netsh("interface ipv4 set address name=" + a.Index + " source=static address=" + ip + " mask=255.255.255.0");
             if (rc != 0) return "Windows refused the address change (see log).";
             AppliedIp = ip;
+            appliedId = a.Id;
             return null;
         }
 
+        // Put back every adapter we have a backup for. A backup for an adapter that isn't
+        // plugged in is kept, so it gets restored the next time that adapter is present.
         public static string Restore()
         {
-            if (!Pending) return null;
+            var errors = new List<string>();
+            foreach (var f in BackupFiles())
+            {
+                var err = RestoreOne(f);
+                if (err != null) errors.Add(err);
+            }
+            return errors.Count == 0 ? null : string.Join(" ", errors);
+        }
+
+        static string RestoreOne(string file)
+        {
             try
             {
-                var lines = File.ReadAllLines(StateFile);
+                var lines = File.ReadAllLines(file);
                 Func<string, string> get = k => lines.Where(l => l.StartsWith(k + "=")).Select(l => l.Substring(k.Length + 1)).FirstOrDefault();
                 var addrs = lines.Where(l => l.StartsWith("addr=")).Select(l => l.Substring(5)).ToList();
                 var gw = get("gw");
-                int idx = -1; int.TryParse(get("idx"), out idx);
+                // Look the adapter up by its ID. Don't fall back to the saved index number:
+                // Windows can give that number to a different adapter after this one is unplugged.
                 var cur = AdapterInfo.Refresh(get("id"));
-                if (cur != null && cur.Index >= 0) idx = cur.Index;
-                if (idx < 0) return "Adapter not found.";
+                if (cur == null || cur.Index < 0) return "Plug in " + (get("name") ?? "the adapter") + " to restore its settings.";
+                int idx = cur.Index;
 
                 if (get("dhcp") == "1" || addrs.Count == 0)
                 {
@@ -1481,8 +1502,8 @@ namespace IPFinder
                             return "Couldn't restore gateway " + gateway + ". The backup was kept.";
                     }
                 }
-                File.Delete(StateFile);
-                AppliedIp = null; AppliedFor = null;
+                File.Delete(file);
+                if (get("id") == appliedId) { AppliedIp = null; AppliedFor = null; appliedId = null; }
                 return null;
             }
             catch (Exception ex) { return ex.Message; }
