@@ -16,8 +16,9 @@ Mat owns this project and is using it to learn C# and Git. So:
   Assume he's comfortable with networking but new to programming.
 - **Keep each change small**: one feature or fix at a time. If a task needs a big change,
   describe the plan first and wait for a yes.
-- **Don't commit or push.** Leave Git to Mat. When you finish, suggest a one-line commit
-  message he can use.
+- **Commit and push your own work.** Make one commit per change, with a clear one-line
+  message, and push when the change builds. Pull first so you don't overwrite work from
+  Mat or the other assistant. Tell Mat what you committed so he can follow along.
 - If he asks a "why" or "how does this work" question, teach rather than just fixing.
 
 ## Rules for the code
