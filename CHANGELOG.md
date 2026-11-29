@@ -3,6 +3,19 @@
 What changed in each version of IP Finder. Newest first.
 Download the latest version: https://github.com/mathewburkley/IPFinder/releases/latest
 
+## 1.2 (2026-11-29)
+
+### Added
+- Model names asked straight from the device once the laptop can reach it (after Connect, or
+  when it's already on the same range): ONVIF, UPnP, Axis's device-info page, SNMP, and the web page title.
+- Subnet mask (e.g. 255.255.255.0) and gateway for Hikvision and Dahua devices, as set on the
+  device itself. Works even when the laptop is on a different range.
+
+### Changed
+- Hostnames like "axis-b8a44f6708cb" (maker + MAC) are hidden when a real model name is known.
+- The guessed "Gateway" tag is now "Looking for": it shows an address the device asked for,
+  which isn't always its gateway. "Gateway" only appears when the device reports it.
+
 ## 1.1 (2026-11-29)
 
 ### Added

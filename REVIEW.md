@@ -5,7 +5,7 @@ it before making changes.
 
 ## What this is
 
-A Windows field tool for a low-voltage security integrator's technicians. It discovers the
+A Windows field tool for low-voltage and security technicians. It discovers the
 IP address of a device (IP camera, Mercury/HID access panel, controller) plugged into the
 tech's laptop, so the tech doesn't need Wireshark or command-prompt skills. See `README.md`
 for the feature list and build steps.
@@ -15,8 +15,11 @@ for the feature list and build steps.
 `Core.cs` is pure logic with no UI: it runs `pktmon` in short capture cycles, converts the
 capture to pcapng, and parses Ethernet/ARP/IPv4/UDP frames (`Analyzer`) to learn each
 device's MAC, IP(s), DHCP state, names and the gateway it seeks. A `DeviceTable` holds the
-results keyed by MAC. `Scanner` drives capture + discovery probes + a one-time ARP sweep of
-factory-default ranges. `NetConfig` saves/sets/restores the laptop's IP via `netsh` for the
+results keyed by MAC. `Scanner` drives capture + discovery probes (ONVIF, UPnP, mDNS, and
+Hikvision SADP / Dahua DHDiscover, whose replies carry the device's own mask and gateway) + a
+one-time ARP sweep of factory-default ranges. `Identify` asks a device the laptop can reach
+directly (same range, e.g. after Connect) for its model: ONVIF, UPnP description, Axis's open
+device-info page, SNMP sysDescr, web page title. All read-only, no passwords. `NetConfig` saves/sets/restores the laptop's IP via `netsh` for the
 Connect feature. `Creds` holds the default-login list. `UI.cs` is all hand-drawn WinForms
 controls (GDI+) and the main window, which polls `DeviceTable` on a timer.
 
