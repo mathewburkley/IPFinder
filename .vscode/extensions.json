@@ -1,0 +1,8 @@
+{
+  // VS Code offers to install these when you open the folder.
+  "recommendations": [
+    "anthropic.claude-code",
+    "openai.chatgpt",
+    "ms-dotnettools.csharp"
+  ]
+}

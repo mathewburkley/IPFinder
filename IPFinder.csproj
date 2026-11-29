@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Open this file in Visual Studio 2022 (Community is free) and press Build.
+       It produces IPFinder.exe for Windows. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AssemblyName>IPFinder</AssemblyName>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <Deterministic>true</Deterministic>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+
+  <!-- The manufacturer lookup table is embedded in the .exe so nothing extra ships. -->
+  <ItemGroup>
+    <EmbeddedResource Include="oui.gz">
+      <LogicalName>oui.gz</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+
+</Project>

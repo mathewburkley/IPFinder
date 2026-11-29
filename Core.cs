@@ -1,0 +1,1492 @@
+// IP Finder - core engine: capture, parsing, probing, device table, network config.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+
+namespace IPFinder
+{
+    // ------------------------------------------------------------------ logging
+    static class Log
+    {
+        static readonly object L = new object();
+        public static string Dir = Path.Combine(Path.GetTempPath(), "IPFinder");
+        public static string FilePath { get { return Path.Combine(Dir, "log.txt"); } }
+
+        public static void Init()
+        {
+            try
+            {
+                Directory.CreateDirectory(Dir);
+                var fi = new FileInfo(FilePath);
+                if (fi.Exists && fi.Length > 2000000) fi.Delete();
+                Write("==== IP Finder " + Program.Version + " started " + DateTime.Now + " | " + Environment.OSVersion + " | 64-bit process: " + Environment.Is64BitProcess);
+            }
+            catch { }
+        }
+
+        public static void Write(string s)
+        {
+            try { lock (L) File.AppendAllText(FilePath, DateTime.Now.ToString("HH:mm:ss.fff ") + s + Environment.NewLine); }
+            catch { }
+        }
+    }
+
+    // ------------------------------------------------------------------ helpers
+    static class U
+    {
+        public static string Mac(byte[] b, int o)
+        {
+            return string.Format("{0:X2}:{1:X2}:{2:X2}:{3:X2}:{4:X2}:{5:X2}", b[o], b[o + 1], b[o + 2], b[o + 3], b[o + 4], b[o + 5]);
+        }
+        public static string Ip(byte[] b, int o) { return b[o] + "." + b[o + 1] + "." + b[o + 2] + "." + b[o + 3]; }
+        public static int BE16(byte[] b, int o) { return (b[o] << 8) | b[o + 1]; }
+        public static uint BE32(byte[] b, int o) { return ((uint)b[o] << 24) | ((uint)b[o + 1] << 16) | ((uint)b[o + 2] << 8) | b[o + 3]; }
+
+        public static uint IpToUint(string ip)
+        {
+            var p = ip.Split('.');
+            return (uint.Parse(p[0]) << 24) | (uint.Parse(p[1]) << 16) | (uint.Parse(p[2]) << 8) | uint.Parse(p[3]);
+        }
+        public static string UintToIp(uint v) { return (v >> 24) + "." + ((v >> 16) & 255) + "." + ((v >> 8) & 255) + "." + (v & 255); }
+        public static bool IsLinkLocal(string ip) { return ip != null && ip.StartsWith("169.254."); }
+
+        public static bool IsUsableHostIp(string ip)
+        {
+            if (string.IsNullOrEmpty(ip)) return false;
+            uint v;
+            try { v = IpToUint(ip); } catch { return false; }
+            if (v == 0 || v == 0xFFFFFFFF) return false;
+            uint a = v >> 24;
+            if (a == 127 || a == 0 || a >= 224) return false;
+            return true;
+        }
+
+        public static string NormMac(string m)
+        {
+            if (m == null) return "";
+            var s = Regex.Replace(m, "[^0-9A-Fa-f]", "").ToUpperInvariant();
+            if (s.Length != 12) return s;
+            return s.Substring(0, 2) + ":" + s.Substring(2, 2) + ":" + s.Substring(4, 2) + ":" + s.Substring(6, 2) + ":" + s.Substring(8, 2) + ":" + s.Substring(10, 2);
+        }
+
+        public static string Ago(DateTime t)
+        {
+            var s = (DateTime.Now - t).TotalSeconds;
+            if (s < 2) return "just now";
+            if (s < 60) return ((int)s) + "s ago";
+            if (s < 3600) return ((int)(s / 60)) + "m ago";
+            return ((int)(s / 3600)) + "h ago";
+        }
+
+        public static bool IsWindows { get { return Environment.OSVersion.Platform == PlatformID.Win32NT; } }
+    }
+
+    // ------------------------------------------------------------------ processes
+    static class Proc
+    {
+        public static int Run(string file, string args, int timeoutMs, out string output)
+        {
+            output = "";
+            try
+            {
+                var psi = new ProcessStartInfo(file, args)
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    WindowStyle = ProcessWindowStyle.Hidden
+                };
+                using (var p = Process.Start(psi))
+                {
+                    var so = p.StandardOutput.ReadToEndAsync();
+                    var se = p.StandardError.ReadToEndAsync();
+                    if (!p.WaitForExit(timeoutMs))
+                    {
+                        try { p.Kill(); } catch { }
+                        output = "(timed out)";
+                        Log.Write("> " + Path.GetFileName(file) + " " + args + " => TIMEOUT");
+                        return -1;
+                    }
+                    p.WaitForExit();
+                    output = (so.Result ?? "") + (se.Result ?? "");
+                    var shown = output.Trim().Replace("\r", "").Replace("\n", " | ");
+                    if (shown.Length > 600) shown = shown.Substring(0, 600) + "...";
+                    Log.Write("> " + Path.GetFileName(file) + " " + args + " => " + p.ExitCode + " | " + shown);
+                    return p.ExitCode;
+                }
+            }
+            catch (Exception ex)
+            {
+                output = ex.Message;
+                Log.Write("> " + file + " " + args + " => EXCEPTION " + ex.Message);
+                return -2;
+            }
+        }
+
+        public static string Netsh { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "netsh.exe"); } }
+    }
+
+    // ------------------------------------------------------------------ vendor lookup
+    static class Vendors
+    {
+        static Dictionary<int, string> map;
+        static readonly object L = new object();
+
+        static void Load()
+        {
+            map = new Dictionary<int, string>();
+            try
+            {
+                using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("oui.gz"))
+                using (var gz = new GZipStream(s, CompressionMode.Decompress))
+                using (var r = new StreamReader(gz, Encoding.UTF8))
+                {
+                    string line;
+                    while ((line = r.ReadLine()) != null)
+                    {
+                        int tab = line.IndexOf('\t');
+                        if (tab != 6) continue;
+                        map[Convert.ToInt32(line.Substring(0, 6), 16)] = line.Substring(7);
+                    }
+                }
+            }
+            catch (Exception ex) { Log.Write("OUI load failed: " + ex.Message); }
+        }
+
+        public static string Lookup(string mac)
+        {
+            if (string.IsNullOrEmpty(mac)) return "";
+            lock (L) { if (map == null) Load(); }
+            var h = mac.Replace(":", "");
+            if (h.Length < 6) return "";
+            int k = Convert.ToInt32(h.Substring(0, 6), 16);
+            if (((k >> 16) & 0x02) != 0) return "Private / random MAC";
+            string v;
+            return map.TryGetValue(k, out v) ? v : "Unknown maker";
+        }
+    }
+
+    // ------------------------------------------------------------------ default logins
+    // One known default login per manufacturer. Shown on the device card so a tech
+    // doesn't have to look it up. The real list lives in an editable text file
+    // (see FilePath) that techs can correct and extend; the array below seeds that file
+    // and is the fallback if the file can't be read.
+    class Cred { public string Match, Vendor, User, Pass, Note; }
+
+    static class Creds
+    {
+        static List<Cred> list;
+        static readonly object L = new object();
+
+        // %ProgramData%\IPFinder\default-logins.txt  (shared by all users on the laptop)
+        public static string FilePath
+        { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "IPFinder", "default-logins.txt"); } }
+
+        // match-keyword | vendor | username | password | note
+        //   "-"      = none / not applicable
+        //   "(text)" = not a real password (e.g. the device makes you set one)
+        static readonly string[] BuiltIn = {
+            "hikvision|Hikvision|admin|12345|Units since ~2015 (firmware 5.3.0+) have NO default - you set the admin password on first login (activation). 12345 is older units only.",
+            "dahua|Dahua|admin|admin|Newer firmware makes you set a password on first setup; admin/admin is older units only.",
+            "axis|Axis|root|(set on first login)|No fixed default - you create the admin/root password on first access.",
+            "hanwha|Hanwha Vision (Wisenet)|admin|(set on first login)|Newer units set the password on first login. Older Samsung/Wisenet: try 4321 or 1111111.",
+            "uniview|Uniview|admin|123456|",
+            "bosch|Bosch|service|(set on first login)|Newer cameras set the password on first login; older may use 'service' with no password.",
+            "vivotek|Vivotek|root|(leave blank)|Older units have a blank password; newer set it on first login.",
+            "pelco|Pelco|admin|admin|Sarix / IP cameras.",
+            "avigilon|Avigilon|administrator|(leave blank)|Older units; newer are managed from ACC.",
+            "mobotix|Mobotix|admin|meinsm|",
+            "acti|ACTi|Admin|123456|Note the capital A in Admin.",
+            "panasonic|Panasonic / i-PRO|admin|12345|Older units; newer i-PRO set the password on first login.",
+            "sony|Sony|admin|admin|",
+            "mercury|Mercury Security|-|-|Mercury LP/EP panels are set up from the access-control head-end, not a device login. Verify any web-page default with your head-end docs.",
+            "hid|HID|-|-|HID VertX/Edge/Aero controllers vary by model - verify the default for the specific unit. Many are managed from the access software.",
+            "2n|2N|admin|2n|Intercoms.",
+            "ubiquiti|Ubiquiti|ubnt|ubnt|Legacy only - UniFi devices get their password during adoption.",
+            "verkada|Verkada|-|-|Cloud-managed - there is no local device login.",
+        };
+
+        public static bool None(string s) { s = s == null ? "" : s.Trim(); return s == "" || s == "-" || s == "—"; }
+
+        static List<Cred> Parse(IEnumerable<string> lines)
+        {
+            var res = new List<Cred>();
+            foreach (var raw in lines)
+            {
+                var line = raw.Trim();
+                if (line.Length == 0 || line.StartsWith("#")) continue;
+                var p = line.Split('|');
+                if (p.Length < 4) continue;
+                res.Add(new Cred { Match = p[0].Trim().ToLowerInvariant(), Vendor = p[1].Trim(), User = p[2].Trim(), Pass = p[3].Trim(), Note = p.Length > 4 ? p[4].Trim() : "" });
+            }
+            return res;
+        }
+
+        // Writes the starter file (with a how-to header) the first time, so techs can edit it.
+        static void EnsureFile()
+        {
+            try
+            {
+                if (File.Exists(FilePath)) return;
+                Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
+                var sb = new StringBuilder();
+                sb.AppendLine("# IP Finder - default device logins");
+                sb.AppendLine("# One device per line:   match-keyword | vendor | username | password | note");
+                sb.AppendLine("#   match-keyword  text to look for in the detected maker/model (lower case)");
+                sb.AppendLine("#   username/pass  use  -  for none, or (text) for 'no fixed default'");
+                sb.AppendLine("# Lines starting with # are ignored. Edit freely - your changes replace the built-in list.");
+                sb.AppendLine("# WARNING: these are COMMON defaults only. Verify them. Many newer cameras make you");
+                sb.AppendLine("#   set a password on first login, and repeated wrong logins can lock some panels.");
+                sb.AppendLine();
+                foreach (var e in BuiltIn) sb.AppendLine(e);
+                File.WriteAllText(FilePath, sb.ToString());
+            }
+            catch (Exception ex) { Log.Write("creds file write failed: " + ex.Message); }
+        }
+
+        static void Load()
+        {
+            try { EnsureFile(); if (File.Exists(FilePath)) { list = Parse(File.ReadAllLines(FilePath)); if (list.Count > 0) return; } }
+            catch (Exception ex) { Log.Write("creds load failed: " + ex.Message); }
+            list = Parse(BuiltIn);
+        }
+
+        // Finds the first entry whose keyword appears in the vendor name or reported names.
+        public static Cred Lookup(string vendor, IEnumerable<string> names)
+        {
+            lock (L) { if (list == null) Load(); }
+            var hay = ((vendor ?? "") + " " + (names == null ? "" : string.Join(" ", names))).ToLowerInvariant();
+            if (hay.Trim().Length == 0) return null;
+            foreach (var c in list) if (c.Match.Length > 0 && hay.Contains(c.Match)) return c;
+            return null;
+        }
+
+        public static void OpenFile()
+        {
+            EnsureFile();
+            try { Process.Start(new ProcessStartInfo("notepad.exe", "\"" + FilePath + "\"") { UseShellExecute = true }); }
+            catch { try { Process.Start(new ProcessStartInfo(FilePath) { UseShellExecute = true }); } catch (Exception ex) { Log.Write("open creds failed: " + ex.Message); } }
+        }
+    }
+
+    // ------------------------------------------------------------------ device model
+    class Device
+    {
+        public string Key, Mac, Vendor = "";
+        public Dictionary<string, DateTime> IpSeen = new Dictionary<string, DateTime>();
+        public Dictionary<string, DateTime> Looking = new Dictionary<string, DateTime>();
+        public List<string> Names = new List<string>();
+        public HashSet<string> Methods = new HashSet<string>();
+        public bool Dhcp;
+        public DateTime First, Last;
+        public int Packets;
+
+        public string PrimaryIp
+        {
+            get
+            {
+                string best = null; DateTime bt = DateTime.MinValue; bool bestLL = true;
+                foreach (var kv in IpSeen)
+                {
+                    bool ll = U.IsLinkLocal(kv.Key);
+                    if (best == null || (bestLL && !ll) || (ll == bestLL && kv.Value > bt))
+                    { best = kv.Key; bt = kv.Value; bestLL = ll; }
+                }
+                return best;
+            }
+        }
+
+        public List<string> OtherIps
+        {
+            get { var p = PrimaryIp; return IpSeen.OrderByDescending(k => k.Value).Select(k => k.Key).Where(k => k != p).ToList(); }
+        }
+
+        public Device Clone()
+        {
+            return new Device
+            {
+                Key = Key, Mac = Mac, Vendor = Vendor,
+                IpSeen = new Dictionary<string, DateTime>(IpSeen),
+                Looking = new Dictionary<string, DateTime>(Looking),
+                Names = new List<string>(Names),
+                Methods = new HashSet<string>(Methods),
+                Dhcp = Dhcp, First = First, Last = Last, Packets = Packets
+            };
+        }
+    }
+
+    class DeviceTable
+    {
+        readonly object L = new object();
+        readonly Dictionary<string, Device> d = new Dictionary<string, Device>();
+        public readonly HashSet<string> OwnMacs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        public readonly HashSet<string> OwnIps = new HashSet<string>();
+        int version;
+        public int Version { get { lock (L) return version; } }
+
+        public void Clear() { lock (L) { d.Clear(); version++; } }
+        public bool IsOwnMac(string mac) { lock (L) return OwnMacs.Contains(mac); }
+        public bool IsOwnIp(string ip) { lock (L) return OwnIps.Contains(ip); }
+
+        public void SetOwn(IEnumerable<string> macs, IEnumerable<string> ips)
+        {
+            lock (L)
+            {
+                OwnMacs.Clear(); OwnIps.Clear();
+                foreach (var m in macs) OwnMacs.Add(U.NormMac(m));
+                foreach (var i in ips) OwnIps.Add(i);
+            }
+        }
+
+        Device Get(string mac)
+        {
+            Device x;
+            if (!d.TryGetValue(mac, out x))
+            {
+                x = new Device { Key = mac, Mac = mac, Vendor = Vendors.Lookup(mac), First = DateTime.Now };
+                d[mac] = x;
+            }
+            x.Last = DateTime.Now; x.Packets++;
+            return x;
+        }
+
+        void AddIp(Device x, string ip)
+        {
+            x.IpSeen[ip] = DateTime.Now;
+            x.Looking.Remove(ip);
+            if (x.IpSeen.Count > 6)
+            {
+                var oldest = x.IpSeen.OrderBy(k => k.Value).First().Key;
+                x.IpSeen.Remove(oldest);
+            }
+            // merge an IP-only entry learned from a socket reply
+            Device io;
+            if (x.Mac != null && d.TryGetValue("ip:" + ip, out io))
+            {
+                foreach (var n in io.Names) AddNameTo(x, n);
+                foreach (var m in io.Methods) x.Methods.Add(m);
+                if (io.First < x.First) x.First = io.First;
+                d.Remove("ip:" + ip);
+            }
+        }
+
+        static void AddNameTo(Device x, string name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return;
+            name = name.Trim();
+            if (name.Length > 48) name = name.Substring(0, 48);
+            if (x.Names.Any(n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase))) return;
+            if (x.Names.Count >= 4) return;
+            x.Names.Add(name);
+        }
+
+        bool Skip(string mac, string ip)
+        {
+            if (OwnMacs.Contains(mac)) return true;
+            if (ip != null && OwnIps.Contains(ip)) return true;
+            return false;
+        }
+
+        public void Observe(string mac, string ip, string method)
+        {
+            lock (L)
+            {
+                if (Skip(mac, ip)) return;
+                var x = Get(mac);
+                if (method != null) x.Methods.Add(method);
+                if (U.IsUsableHostIp(ip)) AddIp(x, ip);
+                version++;
+            }
+        }
+
+        public void LookingFor(string mac, string ip)
+        {
+            lock (L)
+            {
+                if (Skip(mac, null) || !U.IsUsableHostIp(ip)) return;
+                var x = Get(mac);
+                if (x.IpSeen.ContainsKey(ip)) return;
+                x.Looking[ip] = DateTime.Now;
+                if (x.Looking.Count > 6) x.Looking.Remove(x.Looking.OrderBy(k => k.Value).First().Key);
+                version++;
+            }
+        }
+
+        public void Name(string mac, string name)
+        {
+            lock (L)
+            {
+                if (Skip(mac, null)) return;
+                Device x;
+                if (!d.TryGetValue(mac, out x)) x = Get(mac);
+                int before = x.Names.Count;
+                AddNameTo(x, name);
+                if (x.Names.Count != before) version++;
+            }
+        }
+
+        public void Dhcp(string mac, string hostname)
+        {
+            lock (L)
+            {
+                if (Skip(mac, null)) return;
+                var x = Get(mac);
+                x.Dhcp = true;
+                x.Methods.Add("dhcp");
+                AddNameTo(x, hostname);
+                version++;
+            }
+        }
+
+        // reply received on our own socket: we know the IP but not (yet) the MAC
+        public void ObserveIpOnly(string ip, string method, IEnumerable<string> names)
+        {
+            lock (L)
+            {
+                if (!U.IsUsableHostIp(ip) || OwnIps.Contains(ip)) return;
+                var x = d.Values.FirstOrDefault(v => v.IpSeen.ContainsKey(ip));
+                if (x == null)
+                {
+                    if (!d.TryGetValue("ip:" + ip, out x))
+                    {
+                        x = new Device { Key = "ip:" + ip, Mac = null, Vendor = "", First = DateTime.Now };
+                        d[x.Key] = x;
+                    }
+                    x.IpSeen[ip] = DateTime.Now;
+                }
+                x.Last = DateTime.Now;
+                if (method != null) x.Methods.Add(method);
+                if (names != null) foreach (var n in names) AddNameTo(x, n);
+                version++;
+            }
+        }
+
+        public List<Device> Snapshot()
+        {
+            lock (L) return d.Values.OrderBy(v => v.First).Select(v => v.Clone()).ToList();
+        }
+
+        public List<string> AllKnownIps()
+        {
+            lock (L)
+            {
+                var s = new HashSet<string>();
+                foreach (var v in d.Values) { foreach (var i in v.IpSeen.Keys) s.Add(i); foreach (var i in v.Looking.Keys) s.Add(i); }
+                return s.ToList();
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ pcap / pcapng reader
+    static class PcapReader
+    {
+        public class Frame { public int If; public byte[] Data; }
+
+        public static List<Frame> Read(string path, out List<string> ifNames)
+        {
+            ifNames = new List<string>();
+            var frames = new List<Frame>();
+            byte[] b;
+            try { b = File.ReadAllBytes(path); } catch (Exception ex) { Log.Write("read capture failed: " + ex.Message); return frames; }
+            if (b.Length < 24) return frames;
+
+            uint m = BitConverter.ToUInt32(b, 0);
+            if (m == 0xA1B2C3D4 || m == 0xD4C3B2A1 || m == 0xA1B23C4D || m == 0x4D3CB2A1)
+                return ReadPcap(b, ifNames);
+
+            var linktypes = new List<int>();
+            bool le = true;
+            int pos = 0;
+            while (pos + 12 <= b.Length)
+            {
+                uint type = R32(b, pos, le);
+                if (type == 0x0A0D0D0A)
+                {
+                    uint bom = BitConverter.ToUInt32(b, pos + 8);
+                    le = bom == 0x1A2B3C4D;
+                    linktypes.Clear(); ifNames.Clear();
+                }
+                uint len = R32(b, pos + 4, le);
+                if (len < 12 || pos + len > b.Length) break;
+                try
+                {
+                    if (type == 1) // IDB
+                    {
+                        linktypes.Add(R16(b, pos + 8, le));
+                        string name = "", desc = "";
+                        int op = pos + 16, end = pos + (int)len - 4;
+                        while (op + 4 <= end)
+                        {
+                            int code = R16(b, op, le), olen = R16(b, op + 2, le);
+                            if (code == 0) break;
+                            if (op + 4 + olen > end) break;
+                            if (code == 2) name = Encoding.UTF8.GetString(b, op + 4, olen).TrimEnd('\0');
+                            if (code == 3) desc = Encoding.UTF8.GetString(b, op + 4, olen).TrimEnd('\0');
+                            op += 4 + ((olen + 3) & ~3);
+                        }
+                        ifNames.Add((name + " " + desc).Trim());
+                    }
+                    else if (type == 6) // EPB
+                    {
+                        int ifid = (int)R32(b, pos + 8, le);
+                        int cap = (int)R32(b, pos + 20, le);
+                        if (cap > 0 && pos + 28 + cap <= pos + len && LinkOk(linktypes, ifid))
+                        {
+                            var f = new byte[cap]; Buffer.BlockCopy(b, pos + 28, f, 0, cap);
+                            frames.Add(new Frame { If = ifid, Data = f });
+                        }
+                    }
+                    else if (type == 3) // SPB
+                    {
+                        int orig = (int)R32(b, pos + 8, le);
+                        int cap = Math.Min(orig, (int)len - 16);
+                        if (cap > 0 && LinkOk(linktypes, 0))
+                        {
+                            var f = new byte[cap]; Buffer.BlockCopy(b, pos + 12, f, 0, cap);
+                            frames.Add(new Frame { If = 0, Data = f });
+                        }
+                    }
+                    else if (type == 2) // obsolete packet block
+                    {
+                        int ifid = R16(b, pos + 8, le);
+                        int cap = (int)R32(b, pos + 20, le);
+                        if (cap > 0 && pos + 28 + cap <= pos + len && LinkOk(linktypes, ifid))
+                        {
+                            var f = new byte[cap]; Buffer.BlockCopy(b, pos + 28, f, 0, cap);
+                            frames.Add(new Frame { If = ifid, Data = f });
+                        }
+                    }
+                }
+                catch { }
+                pos += (int)len;
+            }
+            return frames;
+        }
+
+        static bool LinkOk(List<int> lt, int ifid) { return ifid < lt.Count ? lt[ifid] == 1 : lt.Count == 0 || lt[0] == 1; }
+
+        static List<Frame> ReadPcap(byte[] b, List<string> ifNames)
+        {
+            var frames = new List<Frame>();
+            uint m = BitConverter.ToUInt32(b, 0);
+            bool le = m == 0xA1B2C3D4 || m == 0xA1B23C4D;
+            if (R32(b, 20, le) != 1) return frames;
+            int pos = 24;
+            while (pos + 16 <= b.Length)
+            {
+                int cap = (int)R32(b, pos + 8, le);
+                if (cap < 0 || pos + 16 + cap > b.Length) break;
+                var f = new byte[cap]; Buffer.BlockCopy(b, pos + 16, f, 0, cap);
+                frames.Add(new Frame { If = 0, Data = f });
+                pos += 16 + cap;
+            }
+            return frames;
+        }
+
+        static uint R32(byte[] b, int o, bool le)
+        {
+            return le ? BitConverter.ToUInt32(b, o) : (((uint)b[o] << 24) | ((uint)b[o + 1] << 16) | ((uint)b[o + 2] << 8) | b[o + 3]);
+        }
+        static int R16(byte[] b, int o, bool le) { return le ? (b[o] | (b[o + 1] << 8)) : ((b[o] << 8) | b[o + 1]); }
+    }
+
+    // ------------------------------------------------------------------ packet analysis
+    static class Analyzer
+    {
+        static readonly Regex XAddr = new Regex(@"XAddrs[^>]*>([^<]*)<", RegexOptions.IgnoreCase);
+        static readonly Regex Scope = new Regex(@"onvif://www\.onvif\.org/(name|hardware)/([^\s<]+)", RegexOptions.IgnoreCase);
+        static readonly Regex UrlIp = new Regex(@"https?://(\d{1,3}(?:\.\d{1,3}){3})");
+
+        public static void Frame(byte[] f, DeviceTable t)
+        {
+            try { Inner(f, t); } catch { }
+        }
+
+        static void Inner(byte[] f, DeviceTable t)
+        {
+            if (f.Length < 14) return;
+            if ((f[6] & 1) != 0) return;                     // multicast source MAC = invalid
+            string src = U.Mac(f, 6);
+            if (src == "00:00:00:00:00:00" || t.IsOwnMac(src)) return;
+            string dst = U.Mac(f, 0);
+            bool dstGroup = (f[0] & 1) != 0;
+            bool toUs = t.IsOwnMac(dst);
+
+            int off = 12;
+            int et = U.BE16(f, off); off += 2;
+            while ((et == 0x8100 || et == 0x88A8) && f.Length >= off + 4) { et = U.BE16(f, off + 2); off += 4; }
+
+            if (et == 0x0806) Arp(f, off, src, t);
+            else if (et == 0x0800) Ipv4(f, off, src, dstGroup || toUs, t);
+            else if (et == 0x88CC) Lldp(f, off, src, t);
+        }
+
+        static void Arp(byte[] f, int o, string src, DeviceTable t)
+        {
+            if (f.Length < o + 28) return;
+            if (U.BE16(f, o) != 1 || U.BE16(f, o + 2) != 0x0800 || f[o + 4] != 6 || f[o + 5] != 4) return;
+            int op = U.BE16(f, o + 6);
+            string sha = U.Mac(f, o + 8);
+            string spa = U.Ip(f, o + 14);
+            string tpa = U.Ip(f, o + 24);
+            if (t.IsOwnMac(sha)) return;
+            if (op == 1)
+            {
+                if (spa == "0.0.0.0") t.Observe(sha, tpa, "probe");          // address-conflict probe: device is claiming tpa
+                else if (spa == tpa) t.Observe(sha, spa, "announce");        // gratuitous ARP
+                else { t.Observe(sha, spa, "arp"); t.LookingFor(sha, tpa); }  // asking for its gateway / a peer
+            }
+            else if (op == 2)
+            {
+                if (spa == tpa) t.Observe(sha, spa, "announce");
+                else t.Observe(sha, spa, "arp");
+            }
+        }
+
+        static void Ipv4(byte[] f, int o, string src, bool localScope, DeviceTable t)
+        {
+            if (f.Length < o + 20 || (f[o] >> 4) != 4) return;
+            int ihl = (f[o] & 0xF) * 4;
+            int total = U.BE16(f, o + 2);
+            int proto = f[o + 9];
+            string sip = U.Ip(f, o + 12);
+            // Only trust the source IP of broadcast/multicast traffic or traffic sent to us
+            // (routers forward unicast with foreign source IPs).
+            if (localScope && U.IsUsableHostIp(sip)) t.Observe(src, sip, "ip");
+
+            if (proto != 17) return;
+            int u = o + ihl;
+            if (f.Length < u + 8) return;
+            int sport = U.BE16(f, u), dport = U.BE16(f, u + 2), ulen = U.BE16(f, u + 4);
+            int p = u + 8;
+            int plen = Math.Min(ulen - 8, f.Length - p);
+            if (total > 0) plen = Math.Min(plen, o + total - p);
+            if (plen <= 0) return;
+
+            if (dport == 67 && sport == 68) Dhcp(f, p, plen, src, t);
+            else if (sport == 3702 || dport == 3702)
+            {
+                var s = Encoding.UTF8.GetString(f, p, plen);
+                List<string> ips, names;
+                Onvif(s, out ips, out names);
+                if (ips.Count > 0 || names.Count > 0)
+                {
+                    t.Observe(src, null, "onvif");
+                    foreach (var ip in ips) t.Observe(src, ip, "onvif");
+                    foreach (var n in names) t.Name(src, n);
+                }
+            }
+            else if (sport == 1900)
+            {
+                var s = Encoding.UTF8.GetString(f, p, plen);
+                string ip, server;
+                Ssdp(s, out ip, out server);
+                if (ip != null || server != null)
+                {
+                    t.Observe(src, ip, "ssdp");
+                    if (server != null) t.Name(src, server);
+                }
+            }
+            else if (sport == 5353) Mdns(f, p, plen, src, t);
+        }
+
+        static void Dhcp(byte[] f, int p, int len, string src, DeviceTable t)
+        {
+            if (len < 240 || f[p] != 1) return;
+            if (U.BE32(f, p + 236) != 0x63825363) return;
+            string chaddr = U.Mac(f, p + 28);
+            string ciaddr = U.Ip(f, p + 12);
+            string host = null, vendor = null;
+            int i = p + 240, end = p + len;
+            while (i < end)
+            {
+                int code = f[i];
+                if (code == 0) { i++; continue; }
+                if (code == 255 || i + 1 >= end) break;
+                int l = f[i + 1];
+                if (i + 2 + l > end) break;
+                if (code == 12) host = Encoding.ASCII.GetString(f, i + 2, l).Trim('\0', ' ');
+                if (code == 60) vendor = Encoding.ASCII.GetString(f, i + 2, l).Trim('\0', ' ');
+                i += 2 + l;
+            }
+            if (t.IsOwnMac(chaddr)) return;
+            t.Dhcp(chaddr, host);
+            if (vendor != null && !vendor.StartsWith("MSFT") && !vendor.StartsWith("udhcp")) t.Name(chaddr, vendor);
+            if (U.IsUsableHostIp(ciaddr)) t.Observe(chaddr, ciaddr, "dhcp");
+        }
+
+        public static void Onvif(string xml, out List<string> ips, out List<string> names)
+        {
+            ips = new List<string>(); names = new List<string>();
+            if (xml.IndexOf("ProbeMatch", StringComparison.OrdinalIgnoreCase) < 0 && xml.IndexOf("Hello", StringComparison.OrdinalIgnoreCase) < 0) return;
+            foreach (Match m in XAddr.Matches(xml))
+                foreach (Match u in UrlIp.Matches(m.Groups[1].Value))
+                    if (!ips.Contains(u.Groups[1].Value)) ips.Add(u.Groups[1].Value);
+            string nm = null, hw = null;
+            foreach (Match m in Scope.Matches(xml))
+            {
+                string v;
+                try { v = Uri.UnescapeDataString(m.Groups[2].Value.Replace('_', ' ')); } catch { v = m.Groups[2].Value; }
+                if (m.Groups[1].Value.ToLowerInvariant() == "name") { if (nm == null) nm = v; }
+                else if (hw == null) hw = v;
+            }
+            if (nm != null && hw != null && nm.Equals(hw, StringComparison.OrdinalIgnoreCase)) hw = null;
+            if (nm != null) names.Add(nm);
+            if (hw != null) names.Add(hw);
+        }
+
+        public static void Ssdp(string s, out string ip, out string server)
+        {
+            ip = null; server = null;
+            if (!(s.StartsWith("NOTIFY") || s.StartsWith("HTTP/1.1 200"))) return;
+            foreach (var raw in s.Split('\n'))
+            {
+                var line = raw.Trim();
+                int c = line.IndexOf(':');
+                if (c < 0) continue;
+                var k = line.Substring(0, c).Trim().ToUpperInvariant();
+                var v = line.Substring(c + 1).Trim();
+                if (k == "SERVER" && v.Length > 0 && v.IndexOf("Windows", StringComparison.OrdinalIgnoreCase) < 0) server = v;
+                if (k == "LOCATION") { var m = UrlIp.Match(v); if (m.Success) ip = m.Groups[1].Value; }
+            }
+        }
+
+        static void Mdns(byte[] b, int o, int len, string src, DeviceTable t)
+        {
+            if (len < 12) return;
+            int flags = U.BE16(b, o + 2);
+            if ((flags & 0x8000) == 0) return;
+            int qd = U.BE16(b, o + 4), rr = U.BE16(b, o + 6) + U.BE16(b, o + 8) + U.BE16(b, o + 10);
+            int end = o + len, p = o + 12;
+            for (int i = 0; i < qd; i++) { ReadName(b, o, end, ref p); p += 4; }
+            for (int i = 0; i < rr && p < end; i++)
+            {
+                var name = ReadName(b, o, end, ref p);
+                if (p + 10 > end) return;
+                int type = U.BE16(b, p); int rdlen = U.BE16(b, p + 8);
+                int rd = p + 10; p = rd + rdlen;
+                if (p > end) return;
+                if (type == 1 && rdlen == 4)
+                {
+                    t.Observe(src, U.Ip(b, rd), "mdns");
+                    var n = name.EndsWith(".local") ? name.Substring(0, name.Length - 6) : name;
+                    if (n.Length > 0 && !n.StartsWith("_")) t.Name(src, n);
+                }
+                else if (type == 12)
+                {
+                    int q = rd;
+                    var target = ReadName(b, o, end, ref q);
+                    int dot = target.IndexOf("._");
+                    if (dot > 0 && !target.StartsWith("_")) t.Name(src, target.Substring(0, dot));
+                }
+            }
+        }
+
+        static string ReadName(byte[] b, int msg, int end, ref int p)
+        {
+            var sb = new StringBuilder();
+            int pos = p; bool jumped = false; int guard = 0;
+            while (pos < end && guard++ < 64)
+            {
+                int l = b[pos];
+                if (l == 0) { pos++; break; }
+                if ((l & 0xC0) == 0xC0)
+                {
+                    if (pos + 1 >= end) break;
+                    int ptr = msg + (((l & 0x3F) << 8) | b[pos + 1]);
+                    if (!jumped) p = pos + 2;
+                    jumped = true; pos = ptr; continue;
+                }
+                if (pos + 1 + l > end) break;
+                if (sb.Length > 0) sb.Append('.');
+                sb.Append(Encoding.UTF8.GetString(b, pos + 1, l));
+                pos += 1 + l;
+            }
+            if (!jumped) p = pos;
+            return sb.ToString();
+        }
+
+        static void Lldp(byte[] f, int o, string src, DeviceTable t)
+        {
+            int p = o;
+            while (p + 2 <= f.Length)
+            {
+                int h = U.BE16(f, p); int type = h >> 9, len = h & 0x1FF;
+                int v = p + 2;
+                if (type == 0 || v + len > f.Length) break;
+                if (type == 5 && len > 0) t.Name(src, Encoding.UTF8.GetString(f, v, len).Trim('\0', ' '));
+                if (type == 8 && len >= 6 && f[v] == 5 && f[v + 1] == 1) t.Observe(src, U.Ip(f, v + 2), "lldp");
+                p = v + len;
+            }
+            t.Observe(src, null, "lldp");
+        }
+    }
+
+    // ------------------------------------------------------------------ adapters
+    class AdapterInfo
+    {
+        public string Id, Name, Description, Mac;
+        public int Index = -1;
+        public bool Up;
+        public bool Dhcp;
+        public List<KeyValuePair<string, string>> Addrs = new List<KeyValuePair<string, string>>(); // ip, mask
+        public List<string> Gateways = new List<string>();
+
+        public string Ipv4 { get { return Addrs.Count > 0 ? Addrs[0].Key : null; } }
+
+        static readonly string[] Skip = { "virtual", "hyper-v", "vmware", "virtualbox", "tap-", "tunnel", "vpn", "loopback", "bluetooth",
+            "wan miniport", "npcap", "wintun", "wireguard", "fortinet", "anyconnect", "juniper", "zscaler", "pangp", "globalprotect", "docker", "wsl" };
+
+        public static bool IsWiredType(NetworkInterfaceType t)
+        {
+            return t == NetworkInterfaceType.Ethernet || t == NetworkInterfaceType.GigabitEthernet || t == NetworkInterfaceType.FastEthernetFx
+                || t == NetworkInterfaceType.FastEthernetT || t == NetworkInterfaceType.Ethernet3Megabit;
+        }
+
+        public static AdapterInfo From(NetworkInterface n)
+        {
+            var a = new AdapterInfo { Id = n.Id, Name = n.Name, Description = n.Description, Up = n.OperationalStatus == OperationalStatus.Up };
+            try { a.Mac = U.NormMac(n.GetPhysicalAddress().ToString()); } catch { a.Mac = ""; }
+            try
+            {
+                var props = n.GetIPProperties();
+                try { var v4 = props.GetIPv4Properties(); if (v4 != null) { a.Index = v4.Index; a.Dhcp = v4.IsDhcpEnabled; } } catch { }
+                foreach (var ua in props.UnicastAddresses)
+                {
+                    if (ua.Address.AddressFamily != AddressFamily.InterNetwork) continue;
+                    string mask = "255.255.0.0";
+                    try { if (ua.IPv4Mask != null && ua.IPv4Mask.ToString() != "0.0.0.0") mask = ua.IPv4Mask.ToString(); } catch { }
+                    a.Addrs.Add(new KeyValuePair<string, string>(ua.Address.ToString(), mask));
+                }
+                // prefer a non-link-local address first
+                a.Addrs = a.Addrs.OrderBy(k => U.IsLinkLocal(k.Key) ? 1 : 0).ToList();
+                foreach (var g in props.GatewayAddresses)
+                    if (g.Address.AddressFamily == AddressFamily.InterNetwork && g.Address.ToString() != "0.0.0.0") a.Gateways.Add(g.Address.ToString());
+            }
+            catch { }
+            return a;
+        }
+
+        public static List<AdapterInfo> ListWired()
+        {
+            var list = new List<AdapterInfo>();
+            try
+            {
+                foreach (var n in NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    if (!IsWiredType(n.NetworkInterfaceType)) continue;
+                    var desc = (n.Description + " " + n.Name).ToLowerInvariant();
+                    if (Skip.Any(s => desc.Contains(s)) || n.Name.StartsWith("vEthernet", StringComparison.OrdinalIgnoreCase)) continue;
+                    var a = From(n);
+                    if (a.Mac.Length != 17 || a.Mac == "00:00:00:00:00:00") continue;
+                    list.Add(a);
+                }
+            }
+            catch (Exception ex) { Log.Write("adapter list failed: " + ex.Message); }
+            return list.OrderByDescending(a => a.Up).ThenBy(a => a.Name).ToList();
+        }
+
+        public static AdapterInfo Refresh(string id)
+        {
+            try
+            {
+                foreach (var n in NetworkInterface.GetAllNetworkInterfaces())
+                    if (n.Id == id) return From(n);
+            }
+            catch { }
+            return null;
+        }
+
+        public static void AllOwn(out List<string> macs, out List<string> ips)
+        {
+            macs = new List<string>(); ips = new List<string>();
+            try
+            {
+                foreach (var n in NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    try { var m = U.NormMac(n.GetPhysicalAddress().ToString()); if (m.Length == 17) macs.Add(m); } catch { }
+                    try
+                    {
+                        foreach (var ua in n.GetIPProperties().UnicastAddresses)
+                            if (ua.Address.AddressFamily == AddressFamily.InterNetwork) ips.Add(ua.Address.ToString());
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+        }
+
+        // (network, mask, gateway list) of every other active interface
+        public static List<uint[]> OtherSubnets(string exceptId, out HashSet<string> otherGateways)
+        {
+            var res = new List<uint[]>();
+            otherGateways = new HashSet<string>();
+            try
+            {
+                foreach (var n in NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    if (n.Id == exceptId || n.OperationalStatus != OperationalStatus.Up || n.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+                    var a = From(n);
+                    foreach (var kv in a.Addrs)
+                    {
+                        uint ip = U.IpToUint(kv.Key), m = U.IpToUint(kv.Value);
+                        res.Add(new[] { ip & m, m });
+                    }
+                    foreach (var g in a.Gateways) otherGateways.Add(g);
+                }
+            }
+            catch { }
+            return res;
+        }
+    }
+
+    // ------------------------------------------------------------------ ARP via Windows IP Helper
+    static class Arp
+    {
+        [DllImport("iphlpapi.dll", ExactSpelling = true)]
+        static extern int SendARP(uint destIp, uint srcIp, byte[] mac, ref uint len);
+
+        static volatile bool useSrc = true;
+        static int logged;
+
+        static uint ToNet(string ip) { return BitConverter.ToUInt32(IPAddress.Parse(ip).GetAddressBytes(), 0); }
+
+        public static string Resolve(string ip, string src)
+        {
+            try
+            {
+                var mac = new byte[6]; uint len = 6;
+                int r = SendARP(ToNet(ip), useSrc && src != null ? ToNet(src) : 0, mac, ref len);
+                if (r == 87 && useSrc) { useSrc = false; Log.Write("SendARP: source IP rejected, retrying without it"); len = 6; r = SendARP(ToNet(ip), 0, mac, ref len); }
+                if (r == 0 && len == 6 && mac.Any(x => x != 0)) return U.Mac(mac, 0);
+                if (Interlocked.Increment(ref logged) <= 3) Log.Write("SendARP " + ip + " -> " + r);
+            }
+            catch (Exception ex) { if (Interlocked.Increment(ref logged) <= 3) Log.Write("SendARP error: " + ex.Message); }
+            return null;
+        }
+    }
+
+    // ------------------------------------------------------------------ temporary on-link routes (removed afterwards)
+    static class Routes
+    {
+        public static bool Add(string prefix, int ifIndex)
+        {
+            string o;
+            return Proc.Run(Proc.Netsh, "interface ipv4 add route prefix=" + prefix + " interface=" + ifIndex + " metric=1 store=active", 8000, out o) == 0;
+        }
+        public static void Delete(string prefix, int ifIndex)
+        {
+            string o;
+            Proc.Run(Proc.Netsh, "interface ipv4 delete route prefix=" + prefix + " interface=" + ifIndex + " store=active", 8000, out o);
+        }
+    }
+
+    // ------------------------------------------------------------------ pktmon (built into Windows 10 2004+ / 11)
+    class Pktmon
+    {
+        public static string Exe
+        {
+            get
+            {
+                var p = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "pktmon.exe");
+                if (!File.Exists(p))
+                {
+                    var sn = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Sysnative", "pktmon.exe");
+                    if (File.Exists(sn)) p = sn;
+                }
+                return p;
+            }
+        }
+        public static bool Available { get { return U.IsWindows && File.Exists(Exe); } }
+
+        readonly AdapterInfo ad;
+        string comp = "nics";
+        bool filterByName;
+        string convertVerb = "etl2pcap";
+        int fileFlip;
+        readonly string dir = Path.Combine(Log.Dir, "cap");
+
+        public Pktmon(AdapterInfo a) { ad = a; }
+
+        int Run(string args, out string o) { return Proc.Run(Exe, args, 20000, out o); }
+
+        public void Prepare()
+        {
+            string o;
+            Directory.CreateDirectory(dir);
+            Run("stop", out o);
+            Run("filter remove", out o);
+
+            string list;
+            int rc = Run("list", out list);
+            if (rc != 0 || list.IndexOf("Id", StringComparison.OrdinalIgnoreCase) < 0) Run("comp list", out list);
+            string want = ad.Mac.Replace(":", "");
+            foreach (Match m in Regex.Matches(list, @"^\s*(\d+)\s+([0-9A-Fa-f]{2}(?:-[0-9A-Fa-f]{2}){5})\s", RegexOptions.Multiline))
+            {
+                if (m.Groups[2].Value.Replace("-", "").ToUpperInvariant() == want) { comp = m.Groups[1].Value; break; }
+            }
+            filterByName = comp == "nics";
+            Log.Write("pktmon component for " + ad.Description + " = " + comp);
+        }
+
+        // Captures for ms milliseconds, returns frames (null on failure).
+        public List<byte[]> Cycle(int ms, Func<bool> stopping)
+        {
+            string o;
+            fileFlip ^= 1;
+            string etl = Path.Combine(dir, "cap" + fileFlip + ".etl");
+            string pcap = Path.Combine(dir, "cap" + fileFlip + ".pcapng");
+            try { File.Delete(pcap); } catch { }
+
+            int rc = Run("start --capture --comp " + comp + " --pkt-size 0 --file-name \"" + etl + "\"", out o);
+            if (rc != 0 && comp != "nics")
+            {
+                comp = "nics"; filterByName = true;
+                Run("stop", out o);
+                rc = Run("start --capture --comp nics --pkt-size 0 --file-name \"" + etl + "\"", out o);
+            }
+            if (rc != 0) return null;
+
+            var until = DateTime.Now.AddMilliseconds(ms);
+            while (DateTime.Now < until && !stopping()) Thread.Sleep(100);
+            Run("stop", out o);
+
+            rc = Run(convertVerb + " \"" + etl + "\" --out \"" + pcap + "\"", out o);
+            if (rc != 0 || !File.Exists(pcap))
+            {
+                convertVerb = convertVerb == "etl2pcap" ? "pcapng" : "etl2pcap";
+                rc = Run(convertVerb + " \"" + etl + "\" --out \"" + pcap + "\"", out o);
+            }
+            if (!File.Exists(pcap)) return null;
+
+            List<string> names;
+            var frames = PcapReader.Read(pcap, out names);
+            int wantIf = -1;
+            if (filterByName && names.Count > 1)
+            {
+                for (int i = 0; i < names.Count; i++)
+                    if (names[i].IndexOf(ad.Description, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        names[i].Replace("-", ":").IndexOf(ad.Mac, StringComparison.OrdinalIgnoreCase) >= 0) { wantIf = i; break; }
+            }
+            try { File.Delete(pcap); File.Delete(etl); } catch { }
+            return frames.Where(f => wantIf < 0 || f.If == wantIf).Select(f => f.Data).ToList();
+        }
+
+        public void Cleanup()
+        {
+            string o;
+            Run("stop", out o);
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
+    // ------------------------------------------------------------------ scanner
+    interface IScanner
+    {
+        bool Running { get; }
+        string Warning { get; }
+        bool Sweeping { get; }
+        void Start(AdapterInfo a);
+        void Stop();
+    }
+
+    class Scanner : IScanner
+    {
+        readonly DeviceTable t;
+        volatile bool stop, sweeping;
+        volatile string warning;
+        AdapterInfo ad;
+        readonly List<Thread> threads = new List<Thread>();
+        Socket sock; string sockIp;
+
+        // Common factory-default addresses (scanned even if they overlap the Wi-Fi subnet).
+        public static readonly string[] KnownDefaults = {
+            "192.168.1.64",  // Hikvision
+            "192.0.0.64",    // Hikvision (older firmware)
+            "192.168.1.108", // Dahua and OEMs
+            "192.168.0.90",  // Axis
+            "192.168.1.100", // Hanwha / generic
+            "192.168.0.251", // Mercury LP panels (DIP default)
+            "192.168.1.13",  // Uniview
+            "192.168.0.100", "192.168.1.10", "192.168.0.10", "192.168.1.250", "192.168.0.250"
+        };
+
+        public Scanner(DeviceTable table) { t = table; }
+
+        public bool Running { get { lock (threads) return threads.Any(x => x.IsAlive); } }
+        public string Warning { get { return warning; } }
+        public bool Sweeping { get { return sweeping; } }
+
+        public void Start(AdapterInfo a)
+        {
+            ad = a; stop = false; warning = null;
+            Log.Write("Scan start on " + a.Name + " / " + a.Description + " mac " + a.Mac + " ip " + (a.Ipv4 ?? "none") + " idx " + a.Index);
+            lock (threads)
+            {
+                threads.Clear();
+                threads.Add(Spawn(CaptureLoop));
+                threads.Add(Spawn(ProbeLoop));
+                threads.Add(Spawn(ReceiveLoop));
+                threads.Add(Spawn(SweepOnce));
+            }
+        }
+
+        public void Stop() { stop = true; Log.Write("Scan stop requested"); }
+
+        Thread Spawn(ThreadStart fn)
+        {
+            var th = new Thread(() => { try { fn(); } catch (Exception ex) { Log.Write("thread error: " + ex); } }) { IsBackground = true };
+            th.Start();
+            return th;
+        }
+
+        string CurrentIp()
+        {
+            var a = AdapterInfo.Refresh(ad.Id);
+            return a == null ? null : a.Ipv4;
+        }
+
+        // ---- passive capture
+        void CaptureLoop()
+        {
+            if (!Pktmon.Available)
+            {
+                warning = "Packet capture isn't available on this Windows version (needs Windows 10 2004+). Using active checks only.";
+                return;
+            }
+            var pm = new Pktmon(ad);
+            try
+            {
+                pm.Prepare();
+                int cycle = 0, fails = 0;
+                while (!stop)
+                {
+                    var frames = pm.Cycle(cycle == 0 ? 3000 : 5000, () => stop);
+                    if (frames == null)
+                    {
+                        if (++fails >= 3) { warning = "Packet capture failed to start. Using active checks only (see log)."; break; }
+                        Thread.Sleep(1000); continue;
+                    }
+                    fails = 0;
+                    foreach (var f in frames) Analyzer.Frame(f, t);
+                    if (cycle < 3 || frames.Count > 0) Log.Write("capture cycle " + cycle + ": " + frames.Count + " frames");
+                    cycle++;
+                }
+            }
+            finally { pm.Cleanup(); }
+        }
+
+        // ---- multicast discovery probes
+        static readonly byte[] SsdpSearch = Encoding.ASCII.GetBytes("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: ssdp:all\r\n\r\n");
+
+        static byte[] OnvifProbe(bool typed)
+        {
+            var x = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" +
+                "<e:Envelope xmlns:e=\"http://www.w3.org/2003/05/soap-envelope\" xmlns:w=\"http://schemas.xmlsoap.org/ws/2004/08/addressing\" " +
+                "xmlns:d=\"http://schemas.xmlsoap.org/ws/2005/04/discovery\" xmlns:dn=\"http://www.onvif.org/ver10/network/wsdl\">" +
+                "<e:Header><w:MessageID>uuid:" + Guid.NewGuid() + "</w:MessageID>" +
+                "<w:To e:mustUnderstand=\"true\">urn:schemas-xmlsoap-org:ws:2005:04:discovery</w:To>" +
+                "<w:Action e:mustUnderstand=\"true\">http://schemas.xmlsoap.org/ws/2005/04/discovery/Probe</w:Action></e:Header>" +
+                "<e:Body><d:Probe>" + (typed ? "<d:Types>dn:NetworkVideoTransmitter</d:Types>" : "") + "</d:Probe></e:Body></e:Envelope>";
+            return Encoding.UTF8.GetBytes(x);
+        }
+
+        static byte[] MdnsQuery()
+        {
+            var ms = new MemoryStream();
+            ms.Write(new byte[] { 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0 }, 0, 12);
+            foreach (var q in new[] { "_services._dns-sd._udp.local", "_http._tcp.local", "_axis-video._tcp.local" })
+            {
+                foreach (var label in q.Split('.')) { var b = Encoding.ASCII.GetBytes(label); ms.WriteByte((byte)b.Length); ms.Write(b, 0, b.Length); }
+                ms.Write(new byte[] { 0, 0, 12, 0, 1 }, 0, 5);
+            }
+            return ms.ToArray();
+        }
+
+        void OpenSocket(string ip)
+        {
+            CloseSocket();
+            try
+            {
+                var s = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+                s.Bind(new IPEndPoint(IPAddress.Parse(ip), 0));
+                s.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastInterface, IPAddress.Parse(ip).GetAddressBytes());
+                s.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastTimeToLive, 2);
+                s.EnableBroadcast = true;
+                s.ReceiveTimeout = 500;
+                sock = s; sockIp = ip;
+                Log.Write("probe socket bound to " + ip);
+            }
+            catch (Exception ex) { Log.Write("probe socket failed: " + ex.Message); }
+        }
+
+        void CloseSocket()
+        {
+            var s = sock; sock = null;
+            if (s != null) try { s.Close(); } catch { }
+        }
+
+        void ProbeLoop()
+        {
+            var next = DateTime.MinValue;
+            try
+            {
+                while (!stop)
+                {
+                    if (DateTime.Now >= next)
+                    {
+                        next = DateTime.Now.AddSeconds(6);
+                        var ip = CurrentIp();
+                        if (ip != null)
+                        {
+                            if (ip != sockIp || sock == null) OpenSocket(ip);
+                            var s = sock;
+                            if (s != null)
+                            {
+                                try
+                                {
+                                    var wsd = new IPEndPoint(IPAddress.Parse("239.255.255.250"), 3702);
+                                    s.SendTo(OnvifProbe(true), wsd);
+                                    s.SendTo(OnvifProbe(false), wsd);
+                                    s.SendTo(SsdpSearch, new IPEndPoint(IPAddress.Parse("239.255.255.250"), 1900));
+                                    s.SendTo(MdnsQuery(), new IPEndPoint(IPAddress.Parse("224.0.0.251"), 5353));
+                                }
+                                catch (Exception ex) { Log.Write("probe send failed: " + ex.Message); }
+                            }
+                        }
+                    }
+                    Thread.Sleep(200);
+                }
+            }
+            finally { CloseSocket(); }
+        }
+
+        void ReceiveLoop()
+        {
+            var buf = new byte[65535];
+            while (!stop)
+            {
+                var s = sock;
+                if (s == null) { Thread.Sleep(200); continue; }
+                try
+                {
+                    EndPoint ep = new IPEndPoint(IPAddress.Any, 0);
+                    int n = s.ReceiveFrom(buf, ref ep);
+                    var from = ((IPEndPoint)ep).Address.ToString();
+                    var text = Encoding.UTF8.GetString(buf, 0, n);
+                    List<string> ips, names; string sip, server;
+                    Analyzer.Onvif(text, out ips, out names);
+                    Analyzer.Ssdp(text, out sip, out server);
+                    string method = ips.Count > 0 || names.Count > 0 ? "onvif" : (sip != null || server != null ? "ssdp" : null);
+                    if (method == null) continue;
+                    if (server != null) names.Add(server);
+                    t.ObserveIpOnly(from, method, names);
+                    var mac = Arp.Resolve(from, sockIp);
+                    if (mac != null) { t.Observe(mac, from, method); foreach (var nm in names) t.Name(mac, nm); }
+                }
+                catch (SocketException) { }
+                catch (ObjectDisposedException) { }
+                catch (Exception ex) { Log.Write("receive error: " + ex.Message); Thread.Sleep(200); }
+            }
+        }
+
+        // ---- one-time ARP check of common factory-default addresses
+        void SweepOnce()
+        {
+            string local = null;
+            for (int i = 0; i < 600 && !stop; i++)   // wait (up to ~60s) for the adapter to have an IPv4 address
+            {
+                local = CurrentIp();
+                if (local != null) break;
+                Thread.Sleep(100);
+            }
+            if (stop || local == null) { Log.Write("sweep skipped: no IPv4 on adapter"); return; }
+            var cur = AdapterInfo.Refresh(ad.Id) ?? ad;
+            int idx = cur.Index;
+            if (idx < 0) { Log.Write("sweep skipped: no interface index"); return; }
+
+            sweeping = true;
+            var routes = new List<string>();
+            var targets = new List<string>();
+            try
+            {
+                HashSet<string> otherGw;
+                var others = AdapterInfo.OtherSubnets(ad.Id, out otherGw);
+                Func<uint, uint, bool> overlapsOther = (net, mask) => others.Any(o => { uint m = Math.Min(mask, o[1]); return (net & m) == (o[0] & m) || (net & o[1]) == o[0]; });
+                Func<uint, bool> onOurLink = ip => cur.Addrs.Any(kv => { uint m = U.IpToUint(kv.Value); return (U.IpToUint(kv.Key) & m) == (ip & m); });
+
+                foreach (var cidr in new[] { "192.168.0.0/24", "192.168.1.0/24" })
+                {
+                    uint net = U.IpToUint(cidr.Split('/')[0]), mask = 0xFFFFFF00;
+                    if (overlapsOther(net, mask)) { Log.Write("sweep: " + cidr + " overlaps another adapter, checking known defaults only"); continue; }
+                    if (!onOurLink(net) && Routes.Add(cidr, idx)) routes.Add(cidr);
+                    for (uint h = 1; h < 255; h++) targets.Add(U.UintToIp(net | h));
+                }
+                foreach (var ip in KnownDefaults)
+                {
+                    if (targets.Contains(ip) || otherGw.Contains(ip)) continue;
+                    uint v = U.IpToUint(ip);
+                    if (!onOurLink(v) && Routes.Add(ip + "/32", idx)) routes.Add(ip + "/32");
+                    targets.Add(ip);
+                }
+                targets.RemoveAll(x => t.IsOwnIp(x) || x == local);
+                Log.Write("sweep: " + targets.Count + " addresses, " + routes.Count + " temporary routes");
+
+                var q = new Queue<string>(targets);
+                var workers = new List<Thread>();
+                int found = 0;
+                for (int i = 0; i < Math.Min(64, targets.Count); i++)
+                {
+                    var w = new Thread(() =>
+                    {
+                        while (!stop)
+                        {
+                            string ip;
+                            lock (q) { if (q.Count == 0) return; ip = q.Dequeue(); }
+                            var mac = Arp.Resolve(ip, local);
+                            if (mac != null && !t.IsOwnMac(mac)) { t.Observe(mac, ip, "arpscan"); Interlocked.Increment(ref found); }
+                        }
+                    }) { IsBackground = true };
+                    w.Start(); workers.Add(w);
+                }
+                foreach (var w in workers) w.Join();
+                Log.Write("sweep done, " + found + " answered");
+            }
+            finally
+            {
+                foreach (var r in routes) Routes.Delete(r, idx);
+                sweeping = false;
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ temporary laptop IP (Connect button)
+    static class NetConfig
+    {
+        static string StateFile
+        {
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "IPFinder", "restore.txt"); }
+        }
+        public static bool DemoMode;
+        public static bool Pending { get { if (DemoMode) return DemoScanner.FakePending; try { return File.Exists(StateFile); } catch { return false; } } }
+        public static string AppliedIp;
+        public static string AppliedFor;
+
+        static int Netsh(string args) { string o; return Proc.Run(Proc.Netsh, args, 20000, out o); }
+
+        public static void Save(AdapterInfo a)
+        {
+            if (Pending) return; // keep the ORIGINAL settings from the first change
+            var sb = new StringBuilder();
+            sb.AppendLine("id=" + a.Id);
+            sb.AppendLine("idx=" + a.Index);
+            sb.AppendLine("dhcp=" + (a.Dhcp ? "1" : "0"));
+            foreach (var kv in a.Addrs) if (!U.IsLinkLocal(kv.Key)) sb.AppendLine("addr=" + kv.Key + "/" + kv.Value);
+            foreach (var g in a.Gateways) sb.AppendLine("gw=" + g);
+            Directory.CreateDirectory(Path.GetDirectoryName(StateFile));
+            File.WriteAllText(StateFile, sb.ToString());
+            Log.Write("saved adapter settings: " + sb.ToString().Replace(Environment.NewLine, "; "));
+        }
+
+        // Pick a free address next to the device (same /29 block works for any subnet mask down to /29).
+        public static string PickIp(string deviceIp, AdapterInfo a, ICollection<string> avoid)
+        {
+            uint d = U.IpToUint(deviceIp), block = d & 0xFFFFFFF8;
+            var cands = new List<uint>();
+            for (int k = 1; k < 8; k++)
+            {
+                foreach (int s in new[] { k, -k })
+                {
+                    long c = (long)d + s;
+                    if (c > block && c < block + 7 && c != d) cands.Add((uint)c);
+                }
+            }
+            for (uint h = 200; h < 250; h++) cands.Add((d & 0xFFFFFF00) | h);
+            cands = cands.Distinct().Where(c => !avoid.Contains(U.UintToIp(c))).ToList();
+
+            int checks = 0;
+            foreach (var c in cands)
+            {
+                var ip = U.UintToIp(c);
+                if (checks++ >= 5) return ip;
+                bool route = a.Index >= 0 && Routes.Add(ip + "/32", a.Index);
+                string mac = Arp.Resolve(ip, a.Ipv4);
+                if (route) Routes.Delete(ip + "/32", a.Index);
+                if (mac == null) return ip;
+                Log.Write("candidate " + ip + " in use by " + mac);
+            }
+            return cands.Count > 0 ? U.UintToIp(cands[0]) : null;
+        }
+
+        public static string Apply(AdapterInfo a, string ip)
+        {
+            try { Save(a); } catch (Exception ex) { return "Couldn't save current settings: " + ex.Message; }
+            int rc = Netsh("interface ipv4 set address name=" + a.Index + " source=static address=" + ip + " mask=255.255.255.0");
+            if (rc != 0) return "Windows refused the address change (see log).";
+            AppliedIp = ip;
+            return null;
+        }
+
+        public static string Restore()
+        {
+            if (!Pending) return null;
+            try
+            {
+                var lines = File.ReadAllLines(StateFile);
+                Func<string, string> get = k => lines.Where(l => l.StartsWith(k + "=")).Select(l => l.Substring(k.Length + 1)).FirstOrDefault();
+                var addrs = lines.Where(l => l.StartsWith("addr=")).Select(l => l.Substring(5)).ToList();
+                var gw = get("gw");
+                int idx = -1; int.TryParse(get("idx"), out idx);
+                var cur = AdapterInfo.Refresh(get("id"));
+                if (cur != null && cur.Index >= 0) idx = cur.Index;
+                if (idx < 0) return "Adapter not found.";
+
+                int rc;
+                if (get("dhcp") == "1" || addrs.Count == 0)
+                    rc = Netsh("interface ipv4 set address name=" + idx + " source=dhcp");
+                else
+                {
+                    var p = addrs[0].Split('/');
+                    rc = Netsh("interface ipv4 set address name=" + idx + " source=static address=" + p[0] + " mask=" + p[1] + " gateway=" + (gw ?? "none"));
+                    foreach (var extra in addrs.Skip(1)) { var q = extra.Split('/'); Netsh("interface ipv4 add address name=" + idx + " address=" + q[0] + " mask=" + q[1]); }
+                }
+                if (rc != 0) return "Windows refused to restore settings (see log).";
+                File.Delete(StateFile);
+                AppliedIp = null; AppliedFor = null;
+                return null;
+            }
+            catch (Exception ex) { return ex.Message; }
+        }
+
+        public static bool WaitForAddress(string adapterId, string ip, int ms)
+        {
+            var until = DateTime.Now.AddMilliseconds(ms);
+            while (DateTime.Now < until)
+            {
+                var a = AdapterInfo.Refresh(adapterId);
+                if (a != null && a.Addrs.Any(k => k.Key == ip)) return true;
+                Thread.Sleep(300);
+            }
+            return false;
+        }
+
+        public static bool Ping(string ip)
+        {
+            try { using (var p = new System.Net.NetworkInformation.Ping()) for (int i = 0; i < 4; i++) { if (p.Send(ip, 1000).Status == IPStatus.Success) return true; } }
+            catch { }
+            return false;
+        }
+    }
+}
