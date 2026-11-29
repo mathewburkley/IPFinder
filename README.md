@@ -1,6 +1,6 @@
 # IP Finder
 
-A single-file Windows tool for low-voltage and security technicians that finds the IP address of a
+A free, single-file Windows tool for low-voltage and security technicians that finds the IP address of a
 camera, access panel or controller plugged into the laptop — **without changing the
 laptop's network settings**. It works on any IP range.
 
