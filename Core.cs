@@ -386,8 +386,14 @@ namespace IPFinder
         {
             if (string.IsNullOrWhiteSpace(name)) return;
             name = name.Trim();
+            // "AXIS P3265-LVE - B8A44F6708CB" -> "AXIS P3265-LVE": drop a trailing serial (12 hex digits, usually the MAC).
+            name = Regex.Replace(name, @"\s+-\s+[0-9A-Fa-f]{12}$", "");
             if (name.Length > 48) name = name.Substring(0, 48);
-            if (x.Names.Any(n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase))) return;
+            // Already have this name, or a longer one that contains it? Nothing new to add.
+            if (x.Names.Any(n => n.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0)) return;
+            // The new name contains one we already have (e.g. "AXIS" then "AXIS P3265-LVE")? Swap in the longer one.
+            int shorter = x.Names.FindIndex(n => name.IndexOf(n, StringComparison.OrdinalIgnoreCase) >= 0);
+            if (shorter >= 0) { x.Names[shorter] = name; return; }
             if (x.Names.Count >= 4) return;
             x.Names.Add(name);
         }
@@ -431,9 +437,9 @@ namespace IPFinder
                 if (Skip(mac, null)) return;
                 Device x;
                 if (!d.TryGetValue(mac, out x)) x = Get(mac);
-                int before = x.Names.Count;
+                string before = string.Join("|", x.Names);
                 AddNameTo(x, name);
-                if (x.Names.Count != before) version++;
+                if (string.Join("|", x.Names) != before) version++;   // redraw only if the names changed
             }
         }
 
