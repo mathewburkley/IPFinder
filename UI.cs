@@ -333,11 +333,12 @@ namespace IPFinder
 
             chips.Clear();
             if (d.Dhcp) chips.Add(new Chip { Text = ip == null ? "Set to DHCP · waiting for an address" : "Set to DHCP" });
-            foreach (var lk in d.Looking.OrderByDescending(k => k.Value).Select(k => k.Key).Take(2))
-            {
-                bool gw = ip != null && (U.IpToUint(lk) & 0xFFFFFF00) == (U.IpToUint(ip) & 0xFFFFFF00) && (lk.EndsWith(".1") || lk.EndsWith(".254"));
-                chips.Add(new Chip { Text = (gw ? "Gateway " : "Looking for ") + lk });
-            }
+            // Mask and gateway only when the device reported its own settings, never guessed.
+            if (d.Mask != null) chips.Add(new Chip { Text = "Mask " + d.Mask });
+            if (d.Gateway != null) chips.Add(new Chip { Text = "Gateway " + d.Gateway });
+            // Addresses the device asked for on the wire. Often its gateway, but not always, so say only what we saw.
+            foreach (var lk in d.Looking.OrderByDescending(k => k.Value).Select(k => k.Key).Where(k => k != d.Gateway).Take(2))
+                chips.Add(new Chip { Text = "Looking for " + lk });
             if (ip != null && U.IsLinkLocal(ip)) chips.Add(new Chip { Text = "Auto (link-local) address" });
             else if (ip != null && !d.Dhcp && (d.Methods.Contains("announce") || d.Methods.Contains("arp"))) chips.Add(new Chip { Text = "Likely static IP" });
             foreach (var o in d.OtherIps.Take(2)) chips.Add(new Chip { Text = "Also " + o, Fg = Theme.Muted });

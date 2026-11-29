@@ -290,6 +290,7 @@ namespace IPFinder
         public List<string> Names = new List<string>();
         public HashSet<string> Methods = new HashSet<string>();
         public bool Dhcp;
+        public string Mask, Gateway;   // only when the device reported its own settings (e.g. Hikvision/Dahua discovery)
         public DateTime First, Last;
         public int Packets;
 
@@ -330,7 +331,7 @@ namespace IPFinder
                 Looking = new Dictionary<string, DateTime>(Looking),
                 Names = new List<string>(Names),
                 Methods = new HashSet<string>(Methods),
-                Dhcp = Dhcp, First = First, Last = Last, Packets = Packets
+                Dhcp = Dhcp, Mask = Mask, Gateway = Gateway, First = First, Last = Last, Packets = Packets
             };
         }
     }
@@ -459,6 +460,21 @@ namespace IPFinder
                 string before = string.Join("|", x.Names);
                 AddNameTo(x, name);
                 if (string.Join("|", x.Names) != before) version++;   // redraw only if the names changed
+            }
+        }
+
+        // The device told us its own network settings (Hikvision/Dahua discovery reply).
+        public void NetInfo(string mac, string ip, string mask, string gw)
+        {
+            lock (L)
+            {
+                if (Skip(mac, ip)) return;
+                var x = Get(mac);
+                x.Methods.Add("discovery");
+                if (U.IsUsableHostIp(ip)) AddIp(x, ip);
+                if (!string.IsNullOrEmpty(mask)) x.Mask = mask;
+                if (U.IsUsableHostIp(gw)) { x.Gateway = gw; x.Looking.Remove(gw); }   // "0.0.0.0" = no gateway set
+                version++;
             }
         }
 
@@ -720,6 +736,15 @@ namespace IPFinder
                 Ssdp(s, out ip);
                 if (ip != null) t.Observe(src, ip, "ssdp");
             }
+            else if (sport == 37020 || sport == 37810)
+            {
+                string ip, mask, gw, model, mac;
+                if (VendorDiscovery(Encoding.UTF8.GetString(f, p, plen), out ip, out mask, out gw, out model, out mac))
+                {
+                    t.NetInfo(src, ip, mask, gw);
+                    if (model != null) t.Name(src, model);
+                }
+            }
             else if (sport == 5353) Mdns(f, p, plen, src, t);
         }
 
@@ -766,6 +791,32 @@ namespace IPFinder
             if (nm != null && hw != null && nm.Equals(hw, StringComparison.OrdinalIgnoreCase)) hw = null;
             if (nm != null) names.Add(nm);
             if (hw != null) names.Add(hw);
+        }
+
+        // Hikvision SADP replies (XML, UDP 37020) and Dahua DHDiscover replies (JSON, UDP 37810) include
+        // the device's own IP, subnet mask, gateway and model. They're multicast, so they reach the
+        // laptop even when it's on a different range from the device.
+        public static bool VendorDiscovery(string s, out string ip, out string mask, out string gw, out string model, out string mac)
+        {
+            ip = Field(s, "IPv4Address", "IPAddress");
+            mask = Field(s, "IPv4SubnetMask", "SubnetMask");
+            gw = Field(s, "IPv4Gateway", "DefaultGateway");
+            model = Field(s, "DeviceDescription", "DeviceType");
+            mac = Field(s, "MAC", "Mac", "mac");
+            if (model != null && model.All(char.IsDigit)) model = null;   // Hikvision's DeviceType is a number code, not a model
+            return ip != null && mask != null;
+        }
+
+        // The value of <key>value</key> (XML) or "key" : "value" (JSON), trying each key in turn.
+        static string Field(string s, params string[] keys)
+        {
+            foreach (var k in keys)
+            {
+                var m = Regex.Match(s, "<" + k + ">\\s*([^<]+?)\\s*</" + k + ">");
+                if (!m.Success) m = Regex.Match(s, "\"" + k + "\"\\s*:\\s*\"([^\"]+)\"");
+                if (m.Success) return m.Groups[1].Value;
+            }
+            return null;
         }
 
         // UPnP announcement: we only take the device's IP from it. Its SERVER line names the OS and
@@ -1225,6 +1276,26 @@ namespace IPFinder
             return Encoding.UTF8.GetBytes(x);
         }
 
+        // Hikvision's SADP "who's there?" (what their SADP tool sends).
+        static byte[] SadpProbe()
+        {
+            return Encoding.UTF8.GetBytes("<?xml version=\"1.0\" encoding=\"utf-8\"?><Probe><Uuid>" +
+                Guid.NewGuid().ToString().ToUpperInvariant() + "</Uuid><Types>inquiry</Types></Probe>");
+        }
+
+        // Dahua's DHDiscover search (what their ConfigTool sends): a 32-byte "DHIP" header, then JSON.
+        static byte[] DahuaProbe()
+        {
+            var json = Encoding.ASCII.GetBytes("{\"method\":\"DHDiscover.search\",\"params\":{\"mac\":\"\",\"uni\":1}}\n");
+            var b = new byte[32 + json.Length];
+            b[0] = 0x20;
+            Encoding.ASCII.GetBytes("DHIP").CopyTo(b, 4);
+            BitConverter.GetBytes(json.Length).CopyTo(b, 16);   // length, little-endian (twice, as the format wants)
+            BitConverter.GetBytes(json.Length).CopyTo(b, 24);
+            json.CopyTo(b, 32);
+            return b;
+        }
+
         static byte[] MdnsQuery()
         {
             var ms = new MemoryStream();
@@ -1284,6 +1355,8 @@ namespace IPFinder
                                     s.SendTo(OnvifProbe(false), wsd);
                                     s.SendTo(SsdpSearch, new IPEndPoint(IPAddress.Parse("239.255.255.250"), 1900));
                                     s.SendTo(MdnsQuery(), new IPEndPoint(IPAddress.Parse("224.0.0.251"), 5353));
+                                    s.SendTo(SadpProbe(), new IPEndPoint(IPAddress.Parse("239.255.255.250"), 37020));
+                                    s.SendTo(DahuaProbe(), new IPEndPoint(IPAddress.Parse("239.255.255.251"), 37810));
                                 }
                                 catch (Exception ex) { Log.Write("probe send failed: " + ex.Message); }
                             }
@@ -1308,6 +1381,14 @@ namespace IPFinder
                     int n = s.ReceiveFrom(buf, ref ep);
                     var from = ((IPEndPoint)ep).Address.ToString();
                     var text = Encoding.UTF8.GetString(buf, 0, n);
+                    string vip, vmask, vgw, vmodel, vmac;
+                    if (Analyzer.VendorDiscovery(text, out vip, out vmask, out vgw, out vmodel, out vmac))
+                    {
+                        var dm = U.NormMac(vmac);
+                        if (dm.Length != 17) dm = Arp.Resolve(from, sockIp);
+                        if (dm != null) { t.NetInfo(dm, vip, vmask, vgw); if (vmodel != null) t.Name(dm, vmodel); }
+                        continue;
+                    }
                     List<string> ips, names; string sip;
                     Analyzer.Onvif(text, out ips, out names);
                     Analyzer.Ssdp(text, out sip);
