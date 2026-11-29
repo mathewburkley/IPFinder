@@ -308,6 +308,14 @@ namespace IPFinder
             }
         }
 
+        // Names worth showing. Default hostnames like "axis-b8a44f6708cb" (maker + MAC) say nothing
+        // the card doesn't already show, so they're only used when there's no better name.
+        static readonly Regex MacHostname = new Regex(@"^[A-Za-z0-9]+-[0-9A-Fa-f]{12}$");
+        public List<string> BestNames
+        {
+            get { var good = Names.Where(n => !MacHostname.IsMatch(n)).ToList(); return good.Count > 0 ? good : Names; }
+        }
+
         public List<string> OtherIps
         {
             get { var p = PrimaryIp; return IpSeen.OrderByDescending(k => k.Value).Select(k => k.Key).Where(k => k != p).ToList(); }
