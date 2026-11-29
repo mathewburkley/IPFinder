@@ -37,6 +37,23 @@ Mat owns this project and is using it to learn C# and Git. So:
 
 - `dotnet build -c Release` (needs the .NET SDK), or open `IPFinder.csproj` in Visual Studio.
 - `IPFinder.exe --demo` runs the UI with fake devices and needs no admin rights.
+- **One build folder only:** `bin\Release\net48\IPFinder.exe`. Never build into another
+  folder (no `-o`). If the build fails because the .exe is locked, IP Finder is running:
+  ask Mat to close it with its X button (that restores his network settings), then build again.
+  Don't kill the process.
+
+## Releasing (every push is a release)
+
+Before each push:
+
+1. Bump `Version` in `Program.cs` by one minor step (1.1 → 1.2). Mat decides when to go to 2.0.
+2. Add a section at the top of `CHANGELOG.md` for that version: date, then plain-English
+   bullets under "Added" / "Fixed" / "Changed" saying what a tech will notice.
+3. Push. GitHub Actions (`.github/workflows/release.yml`) builds the .exe and publishes it as
+   release `vX.Y`, marked **Latest**. Help → About in the app shows the same notes.
+
+Several commits pushed together share one version bump. The newest download is always at
+https://github.com/mathewburkley/IPFinder/releases/latest
 
 ## Reviewing another assistant's work
 
