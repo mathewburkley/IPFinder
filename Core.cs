@@ -1388,7 +1388,12 @@ namespace IPFinder
 
         public static void Save(AdapterInfo a)
         {
-            if (Pending) return; // keep the ORIGINAL settings from the first change
+            if (Pending)
+            {
+                if (!File.ReadAllLines(StateFile).Contains("id=" + a.Id, StringComparer.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Restore the previous adapter before changing this one.");
+                return;
+            }
             var sb = new StringBuilder();
             sb.AppendLine("id=" + a.Id);
             sb.AppendLine("idx=" + a.Index);
