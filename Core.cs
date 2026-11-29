@@ -1421,18 +1421,16 @@ namespace IPFinder
             for (uint h = 200; h < 250; h++) cands.Add((d & 0xFFFFFF00) | h);
             cands = cands.Distinct().Where(c => !avoid.Contains(U.UintToIp(c))).ToList();
 
-            int checks = 0;
-            foreach (var c in cands)
+            foreach (var c in cands.Take(5))
             {
                 var ip = U.UintToIp(c);
-                if (checks++ >= 5) return ip;
                 bool route = a.Index >= 0 && Routes.Add(ip + "/32", a.Index);
                 string mac = Arp.Resolve(ip, a.Ipv4);
                 if (route) Routes.Delete(ip + "/32", a.Index);
                 if (mac == null) return ip;
                 Log.Write("candidate " + ip + " in use by " + mac);
             }
-            return cands.Count > 0 ? U.UintToIp(cands[0]) : null;
+            return null;
         }
 
         public static string Apply(AdapterInfo a, string ip)
