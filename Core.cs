@@ -691,13 +691,9 @@ namespace IPFinder
             else if (sport == 1900)
             {
                 var s = Encoding.UTF8.GetString(f, p, plen);
-                string ip, server;
-                Ssdp(s, out ip, out server);
-                if (ip != null || server != null)
-                {
-                    t.Observe(src, ip, "ssdp");
-                    if (server != null) t.Name(src, server);
-                }
+                string ip;
+                Ssdp(s, out ip);
+                if (ip != null) t.Observe(src, ip, "ssdp");
             }
             else if (sport == 5353) Mdns(f, p, plen, src, t);
         }
@@ -747,9 +743,11 @@ namespace IPFinder
             if (hw != null) names.Add(hw);
         }
 
-        public static void Ssdp(string s, out string ip, out string server)
+        // UPnP announcement: we only take the device's IP from it. Its SERVER line names the OS and
+        // network software (e.g. "Linux/5.15, UPnP/1.0, Portable SDK..."), which is no use as a device name.
+        public static void Ssdp(string s, out string ip)
         {
-            ip = null; server = null;
+            ip = null;
             if (!(s.StartsWith("NOTIFY") || s.StartsWith("HTTP/1.1 200"))) return;
             foreach (var raw in s.Split('\n'))
             {
@@ -758,7 +756,6 @@ namespace IPFinder
                 if (c < 0) continue;
                 var k = line.Substring(0, c).Trim().ToUpperInvariant();
                 var v = line.Substring(c + 1).Trim();
-                if (k == "SERVER" && v.Length > 0 && v.IndexOf("Windows", StringComparison.OrdinalIgnoreCase) < 0) server = v;
                 if (k == "LOCATION") { var m = UrlIp.Match(v); if (m.Success) ip = m.Groups[1].Value; }
             }
         }
@@ -1286,12 +1283,11 @@ namespace IPFinder
                     int n = s.ReceiveFrom(buf, ref ep);
                     var from = ((IPEndPoint)ep).Address.ToString();
                     var text = Encoding.UTF8.GetString(buf, 0, n);
-                    List<string> ips, names; string sip, server;
+                    List<string> ips, names; string sip;
                     Analyzer.Onvif(text, out ips, out names);
-                    Analyzer.Ssdp(text, out sip, out server);
-                    string method = ips.Count > 0 || names.Count > 0 ? "onvif" : (sip != null || server != null ? "ssdp" : null);
+                    Analyzer.Ssdp(text, out sip);
+                    string method = ips.Count > 0 || names.Count > 0 ? "onvif" : (sip != null ? "ssdp" : null);
                     if (method == null) continue;
-                    if (server != null) names.Add(server);
                     t.ObserveIpOnly(from, method, names);
                     var mac = Arp.Resolve(from, sockIp);
                     if (mac != null) { t.Observe(mac, from, method); foreach (var nm in names) t.Name(mac, nm); }
