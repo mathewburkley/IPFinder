@@ -838,16 +838,29 @@ namespace IPFinder
             minBtn.Bounds = new Rectangle(closeBtn.Left - bs, Theme.S(6), bs, Theme.S(36));
             moreBtn.Bounds = new Rectangle(minBtn.Left - bs, Theme.S(6), bs, Theme.S(36));
 
-            int barH = Theme.S(76);
+            int top = Theme.S(100), barH = Theme.S(76);
+            int hh = hero.Measure(w - m * 2);
+            bool hasOthers = others.Rows.Count > 0;
+
+            // Make the window tall enough that the card (plus one "Also found" row) sits above the banner
+            // and bottom bar instead of covering them. Back to normal size when it fits; never taller than the screen.
+            int below = Theme.S(14) + (banner.Visible ? Theme.S(60 + 14) : 0) + barH;
+            int need = top + hh + (hasOthers ? Theme.S(20 + 18 + 8 + 68) : 0) + below;
+            var area = Screen.FromControl(this).WorkingArea;
+            int wantH = Math.Min(Math.Max(Theme.S(H), need), area.Height);
+            if (wantH != h)
+            {
+                ClientSize = new Size(w, wantH);
+                if (Bottom > area.Bottom) Top = Math.Max(area.Top, area.Bottom - Height);   // keep it on screen
+                h = ClientSize.Height;
+            }
+
             bar.Bounds = new Rectangle(0, h - barH, w, barH);
             int bottom = bar.Top - Theme.S(14);
             if (banner.Visible) { banner.Bounds = new Rectangle(m, bottom - Theme.S(60), w - m * 2, Theme.S(60)); bottom = banner.Top - Theme.S(14); }
 
-            int top = Theme.S(100);
-            int hh = hero.Measure(w - m * 2);
             hero.Bounds = new Rectangle(m, top, w - m * 2, hh);
 
-            bool hasOthers = others.Rows.Count > 0;
             alsoRect = new Rectangle(m, hero.Bottom + Theme.S(20), w - m * 2, Theme.S(18));
             others.Visible = hasOthers;
             others.Bounds = new Rectangle(m, alsoRect.Bottom + Theme.S(8), w - m * 2, Math.Max(0, bottom - alsoRect.Bottom - Theme.S(8)));
