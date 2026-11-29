@@ -1460,7 +1460,18 @@ namespace IPFinder
                 {
                     var p = addrs[0].Split('/');
                     rc = Netsh("interface ipv4 set address name=" + idx + " source=static address=" + p[0] + " mask=" + p[1] + " gateway=" + (gw ?? "none"));
-                    foreach (var extra in addrs.Skip(1)) { var q = extra.Split('/'); Netsh("interface ipv4 add address name=" + idx + " address=" + q[0] + " mask=" + q[1]); }
+                    if (rc != 0) return "Windows refused to restore the primary address.";
+                    foreach (var extra in addrs.Skip(1))
+                    {
+                        var q = extra.Split('/');
+                        if (Netsh("interface ipv4 add address name=" + idx + " address=" + q[0] + " mask=" + q[1]) != 0)
+                            return "Couldn't restore address " + q[0] + ". The backup was kept.";
+                    }
+                    foreach (var gateway in lines.Where(l => l.StartsWith("gw=")).Skip(1))
+                    {
+                        if (Netsh("interface ipv4 add route prefix=0.0.0.0/0 interface=" + idx + " nexthop=" + gateway.Substring(3)) != 0)
+                            return "Couldn't restore gateway " + gateway.Substring(3) + ". The backup was kept.";
+                    }
                 }
                 if (rc != 0) return "Windows refused to restore settings (see log).";
                 File.Delete(StateFile);
