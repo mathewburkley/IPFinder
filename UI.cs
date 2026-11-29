@@ -768,7 +768,8 @@ namespace IPFinder
         List<Device> snapshot = new List<Device>();
         DateTime scanStart, lastSlow = DateTime.MinValue, lastAdapter = DateTime.MinValue, toastUntil = DateTime.MinValue;
         int lastVersion = -1;
-        bool closing, busyConnecting, closeAfterConnect;
+        bool closing, busyConnecting;
+        volatile bool closeAfterConnect;   // volatile: set on the UI thread, read by the Connect background thread
         Rectangle alsoRect;
         readonly Stopwatch clock = Stopwatch.StartNew();
         double lastTick;
@@ -1121,7 +1122,8 @@ namespace IPFinder
                             NetConfig.WaitForAddress(a.Id, mine, 10000);
                         }
                         bool up = NetConfig.Ping(ip);
-                        Process.Start("explorer.exe", "\"http://" + ip + "\"");   // explorer opens the browser without admin rights
+                        // Skip the browser if the user closed the app meanwhile: the settings are about to be restored.
+                        if (!closeAfterConnect) Process.Start("explorer.exe", "\"http://" + ip + "\"");   // explorer opens the browser without admin rights
                         msg = up ? "Connected. Opening " + ip + " in your browser." : ip + " isn't answering ping yet. Opening the browser anyway.";
                     }
                 }
