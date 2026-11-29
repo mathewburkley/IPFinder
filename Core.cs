@@ -291,6 +291,7 @@ namespace IPFinder
         public HashSet<string> Methods = new HashSet<string>();
         public bool Dhcp;
         public string Mask, Gateway;   // only when the device reported its own settings (e.g. Hikvision/Dahua discovery)
+        public string Location;        // its UPnP description page, from its UPnP announcement
         public DateTime First, Last;
         public int Packets;
 
@@ -331,7 +332,7 @@ namespace IPFinder
                 Looking = new Dictionary<string, DateTime>(Looking),
                 Names = new List<string>(Names),
                 Methods = new HashSet<string>(Methods),
-                Dhcp = Dhcp, Mask = Mask, Gateway = Gateway, First = First, Last = Last, Packets = Packets
+                Dhcp = Dhcp, Mask = Mask, Gateway = Gateway, Location = Location, First = First, Last = Last, Packets = Packets
             };
         }
     }
@@ -411,9 +412,14 @@ namespace IPFinder
             if (name.Length > 48) name = name.Substring(0, 48);
             // Already have this name, or a longer one that contains it? Nothing new to add.
             if (x.Names.Any(n => n.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0)) return;
-            // The new name contains one we already have (e.g. "AXIS" then "AXIS P3265-LVE")? Swap in the longer one.
-            int shorter = x.Names.FindIndex(n => name.IndexOf(n, StringComparison.OrdinalIgnoreCase) >= 0);
-            if (shorter >= 0) { x.Names[shorter] = name; return; }
+            // The new name contains ones we already have (e.g. "P3265-LVE" then "AXIS P3265-LVE")? Swap in the longer one.
+            int first = x.Names.FindIndex(n => name.IndexOf(n, StringComparison.OrdinalIgnoreCase) >= 0);
+            if (first >= 0)
+            {
+                x.Names.RemoveAll(n => name.IndexOf(n, StringComparison.OrdinalIgnoreCase) >= 0);
+                x.Names.Insert(Math.Min(first, x.Names.Count), name);
+                return;
+            }
             if (x.Names.Count >= 4) return;
             x.Names.Add(name);
         }
@@ -461,6 +467,11 @@ namespace IPFinder
                 AddNameTo(x, name);
                 if (string.Join("|", x.Names) != before) version++;   // redraw only if the names changed
             }
+        }
+
+        public void SetLocation(string mac, string url)
+        {
+            lock (L) { Device x; if (url != null && d.TryGetValue(mac, out x)) x.Location = url; }
         }
 
         // The device told us its own network settings (Hikvision/Dahua discovery reply).
@@ -732,9 +743,9 @@ namespace IPFinder
             else if (sport == 1900)
             {
                 var s = Encoding.UTF8.GetString(f, p, plen);
-                string ip;
-                Ssdp(s, out ip);
-                if (ip != null) t.Observe(src, ip, "ssdp");
+                string ip, location;
+                Ssdp(s, out ip, out location);
+                if (ip != null) { t.Observe(src, ip, "ssdp"); t.SetLocation(src, location); }
             }
             else if (sport == 37020 || sport == 37810)
             {
@@ -821,9 +832,9 @@ namespace IPFinder
 
         // UPnP announcement: we only take the device's IP from it. Its SERVER line names the OS and
         // network software (e.g. "Linux/5.15, UPnP/1.0, Portable SDK..."), which is no use as a device name.
-        public static void Ssdp(string s, out string ip)
+        public static void Ssdp(string s, out string ip, out string location)
         {
-            ip = null;
+            ip = null; location = null;
             if (!(s.StartsWith("NOTIFY") || s.StartsWith("HTTP/1.1 200"))) return;
             foreach (var raw in s.Split('\n'))
             {
@@ -832,7 +843,7 @@ namespace IPFinder
                 if (c < 0) continue;
                 var k = line.Substring(0, c).Trim().ToUpperInvariant();
                 var v = line.Substring(c + 1).Trim();
-                if (k == "LOCATION") { var m = UrlIp.Match(v); if (m.Success) ip = m.Groups[1].Value; }
+                if (k == "LOCATION") { var m = UrlIp.Match(v); if (m.Success) { ip = m.Groups[1].Value; location = v; } }
             }
         }
 
@@ -1264,7 +1275,7 @@ namespace IPFinder
         // ---- multicast discovery probes
         static readonly byte[] SsdpSearch = Encoding.ASCII.GetBytes("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: ssdp:all\r\n\r\n");
 
-        static byte[] OnvifProbe(bool typed)
+        public static byte[] OnvifProbe(bool typed)
         {
             var x = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" +
                 "<e:Envelope xmlns:e=\"http://www.w3.org/2003/05/soap-envelope\" xmlns:w=\"http://schemas.xmlsoap.org/ws/2004/08/addressing\" " +
@@ -1391,12 +1402,13 @@ namespace IPFinder
                     }
                     List<string> ips, names; string sip;
                     Analyzer.Onvif(text, out ips, out names);
-                    Analyzer.Ssdp(text, out sip);
+                    string location;
+                    Analyzer.Ssdp(text, out sip, out location);
                     string method = ips.Count > 0 || names.Count > 0 ? "onvif" : (sip != null ? "ssdp" : null);
                     if (method == null) continue;
                     t.ObserveIpOnly(from, method, names);
                     var mac = Arp.Resolve(from, sockIp);
-                    if (mac != null) { t.Observe(mac, from, method); foreach (var nm in names) t.Name(mac, nm); }
+                    if (mac != null) { t.Observe(mac, from, method); t.SetLocation(mac, location); foreach (var nm in names) t.Name(mac, nm); }
                 }
                 catch (SocketException) { }
                 catch (ObjectDisposedException) { }
@@ -1470,6 +1482,180 @@ namespace IPFinder
             {
                 foreach (var r in routes) Routes.Delete(r, idx);
                 sweeping = false;
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ ask a reachable device what model it is
+    // Once the laptop can talk to a device directly (same range, e.g. after Connect), ask it, in order:
+    // ONVIF, its UPnP description page, Axis's open device-info page, then (if still nothing) SNMP and
+    // finally its web page title. All read-only questions that need no password.
+    static class Identify
+    {
+        static readonly HashSet<string> asked = new HashSet<string>();
+
+        public static void Reset() { lock (asked) asked.Clear(); }   // new scan: ask again
+
+        // Ask in the background, once per device + address.
+        public static void Start(Device dev, string ip, DeviceTable t)
+        {
+            if (dev.Mac == null || ip == null) return;
+            lock (asked) if (!asked.Add(dev.Mac + " " + ip)) return;
+            string mac = dev.Mac, vendor = dev.Vendor ?? "", location = dev.Location;
+            new Thread(() =>
+            {
+                try
+                {
+                    var names = new List<string>(Onvif(ip));
+                    if (location != null) Add(names, Upnp(location));
+                    if (vendor.IndexOf("Axis", StringComparison.OrdinalIgnoreCase) >= 0) Add(names, Axis(ip));
+                    if (names.Count == 0) Add(names, Snmp(ip));
+                    if (names.Count == 0) Add(names, WebTitle(ip));
+                    Log.Write("identify " + ip + ": " + (names.Count > 0 ? string.Join(" | ", names) : "no answer"));
+                    foreach (var n in names) t.Name(mac, n);
+                }
+                catch (Exception ex) { Log.Write("identify " + ip + " failed: " + ex.Message); }
+            }) { IsBackground = true }.Start();
+        }
+
+        static void Add(List<string> names, string n) { if (!string.IsNullOrWhiteSpace(n)) names.Add(n.Trim()); }
+
+        // ONVIF discovery sent straight to the device; the reply names its model.
+        static List<string> Onvif(string ip)
+        {
+            var names = new List<string>();
+            try
+            {
+                using (var s = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp))
+                {
+                    s.ReceiveTimeout = 2000;
+                    s.SendTo(Scanner.OnvifProbe(false), new IPEndPoint(IPAddress.Parse(ip), 3702));
+                    var buf = new byte[65535];
+                    EndPoint ep = new IPEndPoint(IPAddress.Any, 0);
+                    int n = s.ReceiveFrom(buf, ref ep);
+                    List<string> ips;
+                    Analyzer.Onvif(Encoding.UTF8.GetString(buf, 0, n), out ips, out names);
+                }
+            }
+            catch { }
+            return names;
+        }
+
+        // UPnP description page: <modelName> plus <modelNumber> if it adds anything.
+        static string Upnp(string url)
+        {
+            var xml = Http(url, null);
+            if (xml == null) return null;
+            string name = Tag(xml, "modelName"), number = Tag(xml, "modelNumber");
+            if (name == null) return Tag(xml, "friendlyName");
+            if (number != null && name.IndexOf(number, StringComparison.OrdinalIgnoreCase) < 0) name += " " + number;
+            return name;
+        }
+
+        static string Tag(string xml, string tag)
+        {
+            var m = Regex.Match(xml, "<" + tag + ">\\s*([^<]+?)\\s*</" + tag + ">", RegexOptions.IgnoreCase);
+            return m.Success ? WebUtility.HtmlDecode(m.Groups[1].Value) : null;
+        }
+
+        // Axis cameras answer this without a password, e.g. "AXIS P3265-LVE Dome Camera".
+        static string Axis(string ip)
+        {
+            var json = Http("http://" + ip + "/axis-cgi/basicdeviceinfo.cgi", "{\"apiVersion\":\"1.0\",\"method\":\"getAllUnrestrictedProperties\"}");
+            if (json == null) return null;
+            var m = Regex.Match(json, "\"ProdFullName\"\\s*:\\s*\"([^\"]+)\"");
+            if (!m.Success) m = Regex.Match(json, "\"ProdNbr\"\\s*:\\s*\"([^\"]+)\"");
+            return m.Success ? m.Groups[1].Value : null;
+        }
+
+        // SNMP "what are you?" (sysDescr) with the common read-only community "public".
+        // Switches and some servers answer, e.g. "Cisco IOS Software, C2960 ...".
+        static readonly byte[] SysDescrOid = { 0x06, 0x08, 0x2B, 6, 1, 2, 1, 1, 1, 0 };
+        static readonly byte[] SnmpGet = {
+            0x30, 0x29, 0x02, 0x01, 0x01,                                   // message, SNMP v2c
+            0x04, 0x06, (byte)'p', (byte)'u', (byte)'b', (byte)'l', (byte)'i', (byte)'c',
+            0xA0, 0x1C, 0x02, 0x04, 0, 0, 0, 1, 0x02, 0x01, 0, 0x02, 0x01, 0,   // get-request, id 1
+            0x30, 0x0E, 0x30, 0x0C,                                         // one variable:
+            0x06, 0x08, 0x2B, 6, 1, 2, 1, 1, 1, 0, 0x05, 0x00 };            // sysDescr, no value
+        static string Snmp(string ip)
+        {
+            try
+            {
+                using (var s = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp))
+                {
+                    s.ReceiveTimeout = 1500;
+                    s.SendTo(SnmpGet, new IPEndPoint(IPAddress.Parse(ip), 161));
+                    var b = new byte[4096];
+                    EndPoint ep = new IPEndPoint(IPAddress.Any, 0);
+                    int n = s.ReceiveFrom(b, ref ep);
+                    // The reply repeats the sysDescr ID, then the text as: 0x04 <length> <text>
+                    for (int i = 0; i + SysDescrOid.Length + 4 <= n; i++)
+                    {
+                        bool match = true;
+                        for (int k = 0; k < SysDescrOid.Length && match; k++) match = b[i + k] == SysDescrOid[k];
+                        if (!match) continue;
+                        int j = i + SysDescrOid.Length;
+                        if (b[j] != 0x04) return null;   // no text, e.g. "no such object"
+                        int len = b[j + 1], start = j + 2;
+                        if (len == 0x81) { len = b[j + 2]; start = j + 3; }
+                        else if (len == 0x82) { len = (b[j + 2] << 8) | b[j + 3]; start = j + 4; }
+                        var text = Encoding.ASCII.GetString(b, start, Math.Max(0, Math.Min(len, n - start))).Trim();
+                        // Bare Linux/Windows version strings don't name the product.
+                        if (text.Length == 0 || text.StartsWith("Linux") || text.StartsWith("Hardware:")) return null;
+                        return text;
+                    }
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        // Last resort: the title of its web page (also works on a login page).
+        static readonly string[] JunkTitles = { "index", "login", "log in", "sign in", "web", "web client", "document", "untitled",
+            "loading", "loading...", "home", "redirect", "redirecting", "welcome", "default", "web service", "401 unauthorized", "404 not found" };
+        static string WebTitle(string ip)
+        {
+            var html = Http("http://" + ip + "/", null);
+            if (html == null) return null;
+            var m = Regex.Match(html, @"<title[^>]*>\s*([^<]{3,80}?)\s*</title>", RegexOptions.IgnoreCase);
+            if (!m.Success) return null;
+            var title = WebUtility.HtmlDecode(m.Groups[1].Value).Trim();
+            return JunkTitles.Contains(title.ToLowerInvariant()) ? null : title;
+        }
+
+        // GET (or POST JSON) with short timeouts; returns up to 64 KB of the reply, or null.
+        static string Http(string url, string postJson)
+        {
+            try
+            {
+                var req = (HttpWebRequest)WebRequest.Create(url);
+                req.Timeout = 3000; req.ReadWriteTimeout = 3000; req.Proxy = null; req.UserAgent = "IPFinder";
+                // Devices use self-signed certificates. We only read a model name, so don't reject them.
+                req.ServerCertificateValidationCallback = (a, b, c, d) => true;
+                if (postJson != null)
+                {
+                    var body = Encoding.UTF8.GetBytes(postJson);
+                    req.Method = "POST"; req.ContentType = "application/json"; req.ContentLength = body.Length;
+                    using (var s = req.GetRequestStream()) s.Write(body, 0, body.Length);
+                }
+                using (var resp = req.GetResponse()) return ReadText(resp);
+            }
+            catch (WebException ex)
+            {
+                // An error page (e.g. "401 login required") can still carry a useful title.
+                try { if (ex.Response != null) using (ex.Response) return ReadText(ex.Response); } catch { }
+            }
+            catch { }
+            return null;
+        }
+
+        static string ReadText(WebResponse r)
+        {
+            using (var s = r.GetResponseStream())
+            {
+                var buf = new byte[65536]; int total = 0, n;
+                while (total < buf.Length && (n = s.Read(buf, total, buf.Length - total)) > 0) total += n;
+                return Encoding.UTF8.GetString(buf, 0, total);
             }
         }
     }

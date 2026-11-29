@@ -975,6 +975,7 @@ namespace IPFinder
             if (demo) { macs = new List<string> { a.Mac }; ips = new List<string>(); } else AdapterInfo.AllOwn(out macs, out ips);
             table.SetOwn(macs, ips);
             table.Clear();
+            Identify.Reset();
             heroKey = null; connectedKey = null;
             snapshot = new List<Device>();
             hero.Dev = null; hero.Cred = null;
@@ -1020,6 +1021,8 @@ namespace IPFinder
         void RefreshDevices(bool dataChanged)
         {
             if (dataChanged) snapshot = table.Snapshot();
+            if (dataChanged && !demo)
+                foreach (var d in snapshot) Identify.Start(d, ReachableIp(d), table);   // ask devices we can already talk to
             Device heroDev = snapshot.FirstOrDefault(d => d.Key == heroKey)
                 ?? snapshot.FirstOrDefault(d => d.PrimaryIp != null)
                 ?? snapshot.FirstOrDefault();
@@ -1028,6 +1031,20 @@ namespace IPFinder
             hero.Dev = heroDev;
             hero.Cred = heroDev != null ? Creds.Lookup(heroDev.Vendor, heroDev.Names) : null;
             UpdateAll();
+        }
+
+        // An address of this device the laptop can talk to directly: on the same range as one of the laptop's addresses.
+        string ReachableIp(Device d)
+        {
+            var a = Current;
+            if (a == null) return null;
+            foreach (var ip in d.IpSeen.Keys)
+                foreach (var kv in a.Addrs)
+                {
+                    uint mask = U.IpToUint(kv.Value);
+                    if ((U.IpToUint(ip) & mask) == (U.IpToUint(kv.Key) & mask)) return ip;
+                }
+            return null;
         }
 
         int lastSec = -1;
@@ -1153,6 +1170,8 @@ namespace IPFinder
                     busyConnecting = false;
                     if (closeAfterConnect) { Close(); return; }
                     if (!err) connectedKey = key;
+                    // Now the laptop is on the device's range, so it can ask the device what model it is.
+                    if (!err && !demo) Identify.Start(dev, ip, table);
                     ShowToast(msg, err);
                     UpdateAll();
                 }));
