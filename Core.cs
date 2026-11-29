@@ -1428,7 +1428,9 @@ namespace IPFinder
             for (uint h = 200; h < 250; h++) cands.Add((d & 0xFFFFFF00) | h);
             cands = cands.Distinct().Where(c => !avoid.Contains(U.UintToIp(c))).ToList();
 
-            foreach (var c in cands.Take(5))
+            // A busy address answers ARP in milliseconds; only a free one waits for the timeout,
+            // so checking up to 20 candidates costs little.
+            foreach (var c in cands.Take(20))
             {
                 var ip = U.UintToIp(c);
                 bool route = a.Index >= 0 && Routes.Add(ip + "/32", a.Index);
