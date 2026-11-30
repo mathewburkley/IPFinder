@@ -407,8 +407,10 @@ namespace IPFinder
         {
             if (string.IsNullOrWhiteSpace(name)) return;
             name = name.Trim();
-            // "AXIS P3265-LVE - B8A44F6708CB" -> "AXIS P3265-LVE": drop a trailing serial (12 hex digits, usually the MAC).
-            name = Regex.Replace(name, @"\s+-\s+[0-9A-Fa-f]{12}$", "");
+            // "AXIS P3265-LVE - B8A44F6708CB H.264 1" -> "AXIS P3265-LVE": cut at the serial (12 hex digits,
+            // usually the MAC). Anything after it is a stream or service label, not part of the model.
+            name = Regex.Replace(name, @"\s+(-\s+)?[0-9A-Fa-f]{12}\b.*$", "").Trim();
+            if (name.Length == 0) return;
             if (name.Length > 48) name = name.Substring(0, 48);
             // Already have this name, or a longer one that contains it? Nothing new to add.
             if (x.Names.Any(n => n.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0)) return;
