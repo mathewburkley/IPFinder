@@ -3,6 +3,16 @@
 What changed in each version of IP Finder. Newest first.
 Download the latest version: https://github.com/mathewburkley/IPFinder/releases/latest
 
+## 1.3 (2026-11-29)
+
+### Fixed
+- Axis model names no longer include the MAC and stream label (e.g. "AXIS P3265-LVE - B8A44F6708CB H.264 1"
+  now shows as "AXIS P3265-LVE").
+
+### Changed
+- "Looking for" is back to "Gateway": the address the device keeps asking for is shown as its gateway,
+  unless the device reports its gateway itself (Hikvision/Dahua).
+
 ## 1.2 (2026-11-29)
 
 ### Added
