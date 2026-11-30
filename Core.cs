@@ -1509,7 +1509,7 @@ namespace IPFinder
                 try
                 {
                     var names = new List<string>(Onvif(ip));
-                    if (location != null) Add(names, Upnp(location));
+                    if (location != null) Add(names, Upnp(location, ip));
                     if (vendor.IndexOf("Axis", StringComparison.OrdinalIgnoreCase) >= 0) Add(names, Axis(ip));
                     if (names.Count == 0) Add(names, Snmp(ip));
                     if (names.Count == 0) Add(names, WebTitle(ip));
@@ -1544,8 +1544,12 @@ namespace IPFinder
         }
 
         // UPnP description page: <modelName> plus <modelNumber> if it adds anything.
-        static string Upnp(string url)
+        static string Upnp(string url, string ip)
         {
+            Uri uri;
+            if (!Uri.TryCreate(url, UriKind.Absolute, out uri)
+                || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)
+                || uri.Host != ip || uri.UserInfo.Length != 0) return null;
             var xml = Http(url, null);
             if (xml == null) return null;
             string name = Tag(xml, "modelName"), number = Tag(xml, "modelNumber");
@@ -1631,6 +1635,7 @@ namespace IPFinder
             try
             {
                 var req = (HttpWebRequest)WebRequest.Create(url);
+                req.AllowAutoRedirect = false;
                 req.Timeout = 3000; req.ReadWriteTimeout = 3000; req.Proxy = null; req.UserAgent = "IPFinder";
                 // Devices use self-signed certificates. We only read a model name, so don't reject them.
                 req.ServerCertificateValidationCallback = (a, b, c, d) => true;
@@ -1640,7 +1645,8 @@ namespace IPFinder
                     req.Method = "POST"; req.ContentType = "application/json"; req.ContentLength = body.Length;
                     using (var s = req.GetRequestStream()) s.Write(body, 0, body.Length);
                 }
-                using (var resp = req.GetResponse()) return ReadText(resp);
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                    return (int)resp.StatusCode < 300 ? ReadText(resp) : null;
             }
             catch (WebException ex)
             {
