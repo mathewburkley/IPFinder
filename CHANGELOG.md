@@ -3,6 +3,13 @@
 What changed in each version of IP Finder. Newest first.
 Download the latest version: https://github.com/mathewburkley/IPFinder/releases/latest
 
+## 1.4 (2026-11-29)
+
+### Fixed
+- Model lookup only reads description pages on the device's own IP and skips redirected pages.
+- Gateway shows the gateway reported by the device. Looking for shows its latest ARP target when no gateway was reported.
+- A failed model lookup can try again after Connect or when the device announces a new description URL.
+
 ## 1.3 (2026-11-29)
 
 ### Fixed
