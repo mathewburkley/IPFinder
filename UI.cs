@@ -334,10 +334,9 @@ namespace IPFinder
             chips.Clear();
             if (d.Dhcp) chips.Add(new Chip { Text = ip == null ? "Set to DHCP · waiting for an address" : "Set to DHCP" });
             if (d.Mask != null) chips.Add(new Chip { Text = "Mask " + d.Mask });
-            // Gateway: what the device reported (Hikvision/Dahua), otherwise the address it keeps asking
-            // for on the wire, which on a camera or panel is almost always its gateway.
-            string gw = d.Gateway ?? d.Looking.OrderByDescending(k => k.Value).Select(k => k.Key).FirstOrDefault();
-            if (gw != null) chips.Add(new Chip { Text = "Gateway " + gw });
+            if (d.Gateway != null) chips.Add(new Chip { Text = "Gateway " + d.Gateway });
+            else if (d.Looking.Count > 0)
+                chips.Add(new Chip { Text = "Looking for " + d.Looking.OrderByDescending(k => k.Value).First().Key });
             if (ip != null && U.IsLinkLocal(ip)) chips.Add(new Chip { Text = "Auto (link-local) address" });
             else if (ip != null && !d.Dhcp && (d.Methods.Contains("announce") || d.Methods.Contains("arp"))) chips.Add(new Chip { Text = "Likely static IP" });
             foreach (var o in d.OtherIps.Take(2)) chips.Add(new Chip { Text = "Also " + o, Fg = Theme.Muted });
