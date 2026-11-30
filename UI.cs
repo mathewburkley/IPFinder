@@ -1169,7 +1169,7 @@ namespace IPFinder
                     if (closeAfterConnect) { Close(); return; }
                     if (!err) connectedKey = key;
                     // Now the laptop is on the device's range, so it can ask the device what model it is.
-                    if (!err && !demo) Identify.Start(dev, ip, table);
+                    if (!err && !demo) Identify.Start(dev, ip, table, afterConnect: true);
                     ShowToast(msg, err);
                     UpdateAll();
                 }));

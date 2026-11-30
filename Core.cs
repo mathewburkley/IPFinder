@@ -473,7 +473,13 @@ namespace IPFinder
 
         public void SetLocation(string mac, string url)
         {
-            lock (L) { Device x; if (url != null && d.TryGetValue(mac, out x)) x.Location = url; }
+            lock (L)
+            {
+                Device x;
+                if (url == null || !d.TryGetValue(mac, out x) || x.Location == url) return;
+                x.Location = url;
+                version++;
+            }
         }
 
         // The device told us its own network settings (Hikvision/Dahua discovery reply).
@@ -1494,29 +1500,57 @@ namespace IPFinder
     // finally its web page title. All read-only questions that need no password.
     static class Identify
     {
-        static readonly HashSet<string> asked = new HashSet<string>();
+        sealed class Attempt
+        {
+            public string Location;
+            public bool Running, Retry, Found;
+        }
+        static readonly Dictionary<string, Attempt> asked = new Dictionary<string, Attempt>();
 
         public static void Reset() { lock (asked) asked.Clear(); }   // new scan: ask again
 
         // Ask in the background, once per device + address.
-        public static void Start(Device dev, string ip, DeviceTable t)
+        public static void Start(Device dev, string ip, DeviceTable t, bool afterConnect = false)
         {
             if (dev.Mac == null || ip == null) return;
-            lock (asked) if (!asked.Add(dev.Mac + " " + ip)) return;
-            string mac = dev.Mac, vendor = dev.Vendor ?? "", location = dev.Location;
+            string mac = dev.Mac, vendor = dev.Vendor ?? "", key = mac + " " + ip;
+            Attempt attempt;
+            lock (asked)
+            {
+                if (!asked.TryGetValue(key, out attempt)) asked[key] = attempt = new Attempt();
+                else if (attempt.Found || (!afterConnect && (dev.Location == null || dev.Location == attempt.Location))) return;
+                if (dev.Location != null) attempt.Location = dev.Location;
+                if (attempt.Running) { attempt.Retry = true; return; }
+                attempt.Running = true;
+            }
             new Thread(() =>
             {
-                try
+                while (true)
                 {
-                    var names = new List<string>(Onvif(ip));
+                    string location;
+                    lock (asked) { location = attempt.Location; attempt.Retry = false; }
+                    var names = new List<string>();
+                    try
+                    {
+                    names.AddRange(Onvif(ip));
                     if (location != null) Add(names, Upnp(location, ip));
                     if (vendor.IndexOf("Axis", StringComparison.OrdinalIgnoreCase) >= 0) Add(names, Axis(ip));
                     if (names.Count == 0) Add(names, Snmp(ip));
                     if (names.Count == 0) Add(names, WebTitle(ip));
                     Log.Write("identify " + ip + ": " + (names.Count > 0 ? string.Join(" | ", names) : "no answer"));
-                    foreach (var n in names) t.Name(mac, n);
+                    }
+                    catch (Exception ex) { Log.Write("identify " + ip + " failed: " + ex.Message); }
+                    lock (asked)
+                    {
+                        Attempt current;
+                        if (!asked.TryGetValue(key, out current) || current != attempt) return;
+                        foreach (var n in names) t.Name(mac, n);
+                        attempt.Found = names.Count > 0;
+                        if (!attempt.Found && attempt.Retry) continue;
+                        attempt.Running = false;
+                        return;
+                    }
                 }
-                catch (Exception ex) { Log.Write("identify " + ip + " failed: " + ex.Message); }
             }) { IsBackground = true }.Start();
         }
 
