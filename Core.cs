@@ -211,7 +211,7 @@ namespace IPFinder
             "acti|ACTi|Admin|123456|Note the capital A in Admin.",
             "panasonic|Panasonic / i-PRO|admin|12345|Older units; newer i-PRO set the password on first login.",
             "sony|Sony|admin|admin|",
-            "mercury|Mercury Security|-|-|Mercury LP/EP panels are set up from the access-control head-end, not a device login. Verify any web-page default with your head-end docs.",
+            "mercury|Mercury Security|admin|password|Only works while DIP switch 1 is ON. Log in within about 5 minutes of turning it on, make your own login, then turn DIP 1 back OFF.",
             "hid|HID|-|-|HID VertX/Edge/Aero controllers vary by model - verify the default for the specific unit. Many are managed from the access software.",
             "2n|2N|admin|2n|Intercoms.",
             "ubiquiti|Ubiquiti|ubnt|ubnt|Legacy only - UniFi devices get their password during adoption.",
@@ -256,9 +256,34 @@ namespace IPFinder
             catch (Exception ex) { Log.Write("creds file write failed: " + ex.Message); }
         }
 
+        // Built-in lines that a newer version corrected: old line -> new line. The logins file is only
+        // written once, so without this a laptop would keep the old text forever.
+        static readonly Dictionary<string, string> Corrected = new Dictionary<string, string> {
+            { "mercury|Mercury Security|-|-|Mercury LP/EP panels are set up from the access-control head-end, not a device login. Verify any web-page default with your head-end docs.",
+              "mercury|Mercury Security|admin|password|Only works while DIP switch 1 is ON. Log in within about 5 minutes of turning it on, make your own login, then turn DIP 1 back OFF." },
+        };
+
+        // Swap in corrected lines. A line the tech edited no longer matches the old text, so it's left alone.
+        static void UpdateFile()
+        {
+            try
+            {
+                if (!File.Exists(FilePath)) return;
+                var lines = File.ReadAllLines(FilePath);
+                bool changed = false;
+                for (int i = 0; i < lines.Length; i++)
+                {
+                    string fixedLine;
+                    if (Corrected.TryGetValue(lines[i].Trim(), out fixedLine)) { lines[i] = fixedLine; changed = true; }
+                }
+                if (changed) File.WriteAllLines(FilePath, lines);
+            }
+            catch (Exception ex) { Log.Write("creds file update failed: " + ex.Message); }
+        }
+
         static void Load()
         {
-            try { EnsureFile(); if (File.Exists(FilePath)) { list = Parse(File.ReadAllLines(FilePath)); if (list.Count > 0) return; } }
+            try { EnsureFile(); UpdateFile(); if (File.Exists(FilePath)) { list = Parse(File.ReadAllLines(FilePath)); if (list.Count > 0) return; } }
             catch (Exception ex) { Log.Write("creds load failed: " + ex.Message); }
             list = Parse(BuiltIn);
         }
