@@ -3,6 +3,11 @@
 What changed in each version of IP Finder. Newest first.
 Download the latest version: https://github.com/mathewburkley/IPFinder/releases/latest
 
+## 1.7 (2026-11-30)
+
+### Changed
+- Updated the download links.
+
 ## 1.6 (2026-11-30)
 
 ### Fixed
