@@ -3,6 +3,17 @@
 What changed in each version of IP Finder. Newest first.
 Download the latest version: https://github.com/mathewburkley/IPFinder/releases/latest
 
+## 1.5 (2026-11-30)
+
+### Fixed
+- Mercury boards no longer show a name like "MAC000FE50E07E2 [08:00:3e:26:0a:5b]". Factory hostnames made of
+  a word plus the MAC (e.g. "axis-b8a44f6708cb") are now always hidden, because the card already shows the MAC.
+
+### Changed
+- Mercury default login now shows admin / password, with a note that it only works while DIP switch 1 is ON
+  (log in within about 5 minutes). Laptops that already have the logins file get the new Mercury line too,
+  unless you edited that line yourself.
+
 ## 1.4 (2026-11-29)
 
 ### Fixed
