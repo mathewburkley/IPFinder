@@ -10,7 +10,7 @@ namespace IPFinder
 {
     static class Program
     {
-        public const string Version = "1.5";   // bump on every push, and add a CHANGELOG.md section (see AGENTS.md)
+        public const string Version = "1.6";   // bump on every push, and add a CHANGELOG.md section (see AGENTS.md)
 
         // This version's notes from CHANGELOG.md (embedded in the .exe), for Help → About.
         public static string WhatsNew()

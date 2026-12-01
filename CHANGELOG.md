@@ -3,6 +3,12 @@
 What changed in each version of IP Finder. Newest first.
 Download the latest version: https://github.com/mathewburkley/IPFinder/releases/latest
 
+## 1.6 (2026-11-30)
+
+### Fixed
+- Bosch alarm panels (e.g. B-series) no longer show the Bosch camera login. The camera login only appears
+  once the device answers as a camera (ONVIF). Bosch panels show "Bosch" with no default login.
+
 ## 1.5 (2026-11-30)
 
 ### Fixed
