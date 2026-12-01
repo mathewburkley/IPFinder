@@ -289,12 +289,20 @@ namespace IPFinder
         }
 
         // Finds the first entry whose keyword appears in the vendor name or reported names.
-        public static Cred Lookup(string vendor, IEnumerable<string> names)
+        // isCamera: the device answered ONVIF (cameras do; alarm panels don't).
+        public static Cred Lookup(string vendor, IEnumerable<string> names, bool isCamera)
         {
             lock (L) { if (list == null) Load(); }
             var hay = ((vendor ?? "") + " " + (names == null ? "" : string.Join(" ", names))).ToLowerInvariant();
             if (hay.Trim().Length == 0) return null;
-            foreach (var c in list) if (c.Match.Length > 0 && hay.Contains(c.Match)) return c;
+            foreach (var c in list)
+            {
+                if (c.Match.Length == 0 || !hay.Contains(c.Match)) continue;
+                // Bosch makes cameras and alarm panels with the same MAC prefix. The Bosch entry is a
+                // camera login, so only show it for a device we know is a camera.
+                if (c.Match == "bosch" && !isCamera) return null;
+                return c;
+            }
             return null;
         }
 
@@ -1558,9 +1566,11 @@ namespace IPFinder
                     string location;
                     lock (asked) { location = attempt.Location; attempt.Retry = false; }
                     var names = new List<string>();
+                    bool onvif = false;   // answered ONVIF = it's a camera (or video encoder)
                     try
                     {
                     names.AddRange(Onvif(ip));
+                    onvif = names.Count > 0;
                     if (location != null) Add(names, Upnp(location, ip));
                     if (vendor.IndexOf("Axis", StringComparison.OrdinalIgnoreCase) >= 0) Add(names, Axis(ip));
                     if (names.Count == 0) Add(names, Snmp(ip));
@@ -1573,6 +1583,7 @@ namespace IPFinder
                         Attempt current;
                         if (!asked.TryGetValue(key, out current) || current != attempt) return;
                         foreach (var n in names) t.Name(mac, n);
+                        if (onvif) t.Observe(mac, ip, "onvif");
                         attempt.Found = names.Count > 0;
                         if (!attempt.Found && attempt.Retry) continue;
                         attempt.Running = false;

@@ -1027,7 +1027,7 @@ namespace IPFinder
             if (heroDev != null) heroKey = heroDev.Key;
             if (dataChanged) others.Sync(snapshot.Where(d => heroDev == null || d.Key != heroDev.Key).ToList());
             hero.Dev = heroDev;
-            hero.Cred = heroDev != null ? Creds.Lookup(heroDev.Vendor, heroDev.Names) : null;
+            hero.Cred = heroDev != null ? Creds.Lookup(heroDev.Vendor, heroDev.Names, heroDev.Methods.Contains("onvif")) : null;
             UpdateAll();
         }
 
