@@ -310,12 +310,12 @@ namespace IPFinder
             }
         }
 
-        // Names worth showing. Default hostnames like "axis-b8a44f6708cb" (maker + MAC) say nothing
-        // the card doesn't already show, so they're only used when there's no better name.
-        static readonly Regex MacHostname = new Regex(@"^[A-Za-z0-9]+-[0-9A-Fa-f]{12}$");
+        // Names worth showing. Factory hostnames like "axis-b8a44f6708cb" or "MAC000FE50E07E2"
+        // (a word + 12 hex digits, usually the MAC) say nothing the card doesn't already show, so they're hidden.
+        static readonly Regex MacHostname = new Regex(@"^[A-Za-z0-9]+-?[0-9A-Fa-f]{12}$");
         public List<string> BestNames
         {
-            get { var good = Names.Where(n => !MacHostname.IsMatch(n)).ToList(); return good.Count > 0 ? good : Names; }
+            get { return Names.Where(n => !MacHostname.IsMatch(n)).ToList(); }
         }
 
         public List<string> OtherIps
@@ -410,6 +410,9 @@ namespace IPFinder
             // "AXIS P3265-LVE - B8A44F6708CB H.264 1" -> "AXIS P3265-LVE": cut at the serial (12 hex digits,
             // usually the MAC). Anything after it is a stream or service label, not part of the model.
             name = Regex.Replace(name, @"\s+(-\s+)?[0-9A-Fa-f]{12}\b.*$", "").Trim();
+            // "MAC000FE50E07E2 [08:00:3e:26:0a:5b]" -> "MAC000FE50E07E2": Linux devices (e.g. Mercury boards)
+            // announce their hostname with a MAC in brackets. The bracket part is never useful.
+            name = Regex.Replace(name, @"\s*\[[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}\]$", "").Trim();
             if (name.Length == 0) return;
             if (name.Length > 48) name = name.Substring(0, 48);
             // Already have this name, or a longer one that contains it? Nothing new to add.

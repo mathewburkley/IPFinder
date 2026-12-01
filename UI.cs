@@ -471,7 +471,7 @@ namespace IPFinder
             var vs = Gfx.Measure(vendor, vf);
             int vh = vs.Height;
             Gfx.Text(g, vendor, vf, Theme.Ink, new Rectangle(pad, y, Math.Min(vs.Width + 1, inner), vh), TextFormatFlags.EndEllipsis);
-            if (d.Names.Count > 0 && vs.Width + Theme.S(20) < inner)
+            if (d.BestNames.Count > 0 && vs.Width + Theme.S(20) < inner)
                 Gfx.Text(g, string.Join("  ·  ", d.BestNames.Take(2)), Theme.F(11f), Theme.Muted, new Rectangle(pad + vs.Width + Theme.S(8), y, inner - vs.Width - Theme.S(8), vh), TextFormatFlags.EndEllipsis);
             y += vh;
             if (d.Mac != null)
@@ -544,7 +544,7 @@ namespace IPFinder
             Gfx.Text(g, ip ?? "No IP address", tf, Theme.Ink, new Rectangle(x, top, right - x, th), TextFormatFlags.EndEllipsis);
             var parts = new List<string>();
             parts.Add(string.IsNullOrEmpty(d.Vendor) ? (d.Mac ?? "") : d.Vendor);
-            if (d.Names.Count > 0) parts.Add(d.BestNames[0]);
+            if (d.BestNames.Count > 0) parts.Add(d.BestNames[0]);
             Gfx.Text(g, string.Join(" · ", parts.Where(p => p != "")), sf, Theme.Muted, new Rectangle(x, top + th + Theme.S(2), right - x, sh), TextFormatFlags.EndEllipsis);
 
             if (tag != null)
