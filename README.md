@@ -8,7 +8,7 @@ laptop's network settings**. It works on any IP range.
 
 Finds which switch and port a camera's drop lands on.
 
-When it's OK to take the camera offline, unplug it and plug the drop into your
+When it's OK to take the device offline, unplug it and plug the drop into your
 laptop. Choose **Switch** and **Find switch**. It listens for up to two minutes
 for an LLDP or CDP announcement, then shows the switch name and port, plus the
 model, VLAN and management IP when the switch shares them. Check **More details**

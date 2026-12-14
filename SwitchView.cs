@@ -35,7 +35,7 @@ namespace IPFinder
 
         // The how-to steps shown before a search, like the Device tab's.
         static readonly string[] SwitchSteps = {
-            "Unplug the camera and plug the drop into your laptop.",
+            "Unplug the device and plug the drop into your laptop.",
             "Press Find switch. It listens for up to two minutes.",
             "Nothing found? Press Try blinking port and watch the switch lights."
         };
