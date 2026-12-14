@@ -42,6 +42,7 @@ namespace IPFinder
         public static readonly Color Ink = Color.FromArgb(17, 17, 17);         // main text, primary buttons
         public static readonly Color Muted = Color.FromArgb(94, 92, 87);       // secondary text (passes contrast on white)
         public static readonly Color Live = Color.FromArgb(31, 157, 85);       // "device is talking right now" dot
+        public static readonly Color Unidentified = Color.FromArgb(162, 89, 0);
         public static readonly Color Error = Color.FromArgb(180, 35, 24);      // problems
         public static readonly Color OnInkMuted = Color.FromArgb(184, 184, 190); // grey text on black
 
@@ -739,7 +740,7 @@ namespace IPFinder
     }
 
     // ------------------------------------------------------------------ main window
-    class MainForm : Form
+    partial class MainForm : Form
     {
         [DllImport("user32.dll")] static extern bool ReleaseCapture();
         [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int msg, int w, int l);
@@ -790,6 +791,7 @@ namespace IPFinder
             Controls.AddRange(new Control[] { toast, closeBtn, minBtn, moreBtn, hero, others, banner, bar });
             banner.Visible = false; toast.Visible = false;
 
+            SetupSwitch();
             // wire up clicks
             closeBtn.Click += (s, e) => Close();
             minBtn.Click += (s, e) => WindowState = FormWindowState.Minimized;
@@ -837,9 +839,12 @@ namespace IPFinder
             minBtn.Bounds = new Rectangle(closeBtn.Left - bs, Theme.S(6), bs, Theme.S(36));
             moreBtn.Bounds = new Rectangle(minBtn.Left - bs, Theme.S(6), bs, Theme.S(36));
 
+            int tabWidth = (w - 2*m - Theme.S(8))/2;
+            deviceTab.SetBounds(m, Theme.S(50), tabWidth, Theme.S(38));
+            switchTab.SetBounds(w-m-tabWidth, deviceTab.Top, tabWidth, deviceTab.Height);
             int top = Theme.S(100), barH = Theme.S(76);
-            int hh = hero.Measure(w - m * 2);
-            bool hasOthers = others.Rows.Count > 0;
+            int hh = switchMode ? 0 : hero.Measure(w - m * 2);
+            bool hasOthers = !switchMode && others.Rows.Count > 0;
 
             // Make the window tall enough that the card (plus one "Also found" row) sits above the banner
             // and bottom bar instead of covering them. Back to normal size when it fits; never taller than the screen.
@@ -858,7 +863,12 @@ namespace IPFinder
             int bottom = bar.Top - Theme.S(14);
             if (banner.Visible) { banner.Bounds = new Rectangle(m, bottom - Theme.S(60), w - m * 2, Theme.S(60)); bottom = banner.Top - Theme.S(14); }
 
-            hero.Bounds = new Rectangle(m, top, w - m * 2, hh);
+            if (switchMode)
+            {
+                card.Bounds = new Rectangle(m, top, w - m*2, bottom-top);
+                PlaceSwitchControls();
+            }
+            else hero.Bounds = new Rectangle(m, top, w - m * 2, hh);
 
             alsoRect = new Rectangle(m, hero.Bottom + Theme.S(20), w - m * 2, Theme.S(18));
             others.Visible = hasOthers;
@@ -886,20 +896,7 @@ namespace IPFinder
             Gfx.Dot(g, Color.White, lr.X + lr.Width / 2, lr.Y + lr.Height / 2, Theme.S(8));
             Gfx.Text(g, "IP Finder", Theme.F(11.5f, Theme.W.Bold), Theme.Ink, new Rectangle(m + Theme.S(32), Theme.S(8), Theme.S(200), Theme.S(32)), TextFormatFlags.VerticalCenter);
 
-            // step strip: 1 Plugged in / 2 Found / 3 Connect
-            var cur = Current;
-            bool s1 = cur != null && cur.Up, s2 = snapshot.Any(d => d.PrimaryIp != null), s3 = NetConfig.AppliedIp != null || connectedKey != null;
-            string[] labels = { "1 · Plugged in", "2 · Found", "3 · Connect" };
-            bool[] done = { s1, s2, s3 };
-            int gap = Theme.S(6), cw = (ClientSize.Width - m * 2 - gap * 2) / 3, y = Theme.S(54);
-            for (int i = 0; i < 3; i++)
-            {
-                int x = m + i * (cw + gap);
-                Gfx.FillRound(g, done[i] ? Theme.Ink : Theme.Border, new RectangleF(x, y, cw, Theme.S(4)), Theme.S(2));
-                Gfx.Text(g, labels[i], Theme.F(9f, done[i] ? Theme.W.Semibold : Theme.W.Regular), done[i] ? Theme.Ink : Theme.Muted, new Rectangle(x, y + Theme.S(10), cw, Theme.S(18)));
-            }
-
-            if (others.Rows.Count > 0)
+            if (!switchMode && others.Rows.Count > 0)
                 Gfx.Text(g, "Also found  ·  " + others.Rows.Count, Theme.F(9f, Theme.W.Semibold), Theme.Muted, alsoRect, TextFormatFlags.VerticalCenter);
         }
 
@@ -931,7 +928,7 @@ namespace IPFinder
                 var id = a.Id;
                 item.Click += (s, e) =>
                 {
-                    if (state == ScanState.Scanning) { ShowToast("Stop the scan before switching ports.", true); return; }
+                    if (search != null || state == ScanState.Scanning) { ShowToast("Stop the scan before switching ports.", true); return; }
                     selectedAdapterId = id; RefreshAdapters(); UpdateAll();
                 };
                 menu.Items.Add(item);
@@ -997,6 +994,7 @@ namespace IPFinder
         {
             double now = clock.Elapsed.TotalSeconds, dt = Math.Min(0.1, now - lastTick);
             lastTick = now;
+            if (blinking) Pulse();
             hero.Phase += (float)dt; bar.Phase += (float)dt;
             if (hero.State == HeroCard.Mode.Listening) hero.Invalidate();
             if (bar.Spinning) bar.Invalidate();
@@ -1081,6 +1079,7 @@ namespace IPFinder
                 bar.Line2 = cur.Name + " · " + (cur.Up ? "cable connected" : "no cable") + (cur.Ipv4 != null ? " · " + cur.Ipv4 : "");
                 bar.LineTwoError = false; bar.DotColor = cur.Up ? Theme.Live : Theme.Border;
             }
+            if (switchMode) UpdateSwitch(cur);
             bar.LineTwoClickable = adapters.Count > 1;
             bar.Invalidate(); bar.Btn.Invalidate();
 
@@ -1209,6 +1208,12 @@ namespace IPFinder
             anim.Stop();
             Hide();
             scanner.Stop();
+            StopBlink();
+            cancel?.Cancel();
+            if (search != null)
+            {
+                try { search.Wait(); } catch (AggregateException ex) { Log.Write(ex.Message); }
+            }
             var until = DateTime.Now.AddSeconds(8);
             while (scanner.Running && DateTime.Now < until) Thread.Sleep(100);
             if (!demo && Pktmon.Available) { string o; Proc.Run(Pktmon.Exe, "stop", 10000, out o); }
@@ -1251,7 +1256,7 @@ namespace IPFinder
         public void Stop() { run = false; }
         public static List<AdapterInfo> FakeAdapters()
         {
-            return new List<AdapterInfo> { new AdapterInfo { Id = "demo", Name = "Ethernet", Description = "Realtek USB GbE", Mac = "00:E0:4C:68:01:02", Up = true,
+            return new List<AdapterInfo> { new AdapterInfo { Id = "demo", Name = "Ethernet", Description = "Realtek USB GbE", Mac = "00:E0:4C:68:01:02", Up = true, Speed = 1000000000,
                 Addrs = new List<KeyValuePair<string, string>> { new KeyValuePair<string, string>(NetConfig.AppliedIp ?? "169.254.83.17", "255.255.0.0") } } };
         }
         static bool pending;

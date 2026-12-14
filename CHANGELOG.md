@@ -3,6 +3,16 @@
 What changed in each version of IP Finder. Newest first.
 Download the latest version: https://github.com/mathewburkley/IPFinder/releases/latest
 
+## 1.8 (2026-12-13)
+
+### Added
+- Use the Switch tab to find the switch name and full port number when the switch shares them. Open More details or copy the result for your notes.
+- See link speed and tell a disconnected cable from a switch that hasn't shared its identity.
+- Try blinking the activity light for up to five minutes, even on an unidentified switch. Some switches won't show the pattern and other ports may flash too.
+
+### Changed
+- Device and Switch tabs replace the progress strip. IP Finder still opens on Device.
+
 ## 1.7 (2026-11-30)
 
 ### Changed

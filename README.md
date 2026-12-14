@@ -4,6 +4,19 @@ A free, single-file Windows tool for low-voltage and security technicians that f
 camera, access panel or controller plugged into the laptop — **without changing the
 laptop's network settings**. It works on any IP range.
 
+## Tracing a camera cable
+
+When it's OK to take the camera offline, unplug it and connect the building cable
+to your laptop. Choose **Switch** and **Find switch**. Allow about two minutes
+for an LLDP or CDP announcement. Check **More details** for the full information.
+An intermediate switch can hide announcements or pass along an upstream port.
+**Switch unidentified** means no usable announcement arrived.
+
+**Try blinking port** sends short bursts of local multicast traffic for up to
+five minutes without changing network settings. It needs a local IPv4 or IPv6
+link-local address. Watch for a repeating flash and pause. Other ports may
+flash too. Stop blinking and reconnect the camera when you're finished.
+
 ## What it does
 
 - Listens to the device's own network chatter with Windows' built-in packet monitor
