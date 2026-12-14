@@ -967,6 +967,8 @@ namespace IPFinder
     {
         public string Id, Name, Description, Mac;
         public int Index = -1;
+        public long Speed;
+        public IPAddress LinkLocal;
         public bool Up;
         public bool Dhcp;
         public List<KeyValuePair<string, string>> Addrs = new List<KeyValuePair<string, string>>(); // ip, mask
@@ -986,6 +988,7 @@ namespace IPFinder
         public static AdapterInfo From(NetworkInterface n)
         {
             var a = new AdapterInfo { Id = n.Id, Name = n.Name, Description = n.Description, Up = n.OperationalStatus == OperationalStatus.Up };
+            try { a.Speed = n.Speed; } catch (NetworkInformationException) { }
             try { a.Mac = U.NormMac(n.GetPhysicalAddress().ToString()); } catch { a.Mac = ""; }
             try
             {
@@ -993,6 +996,7 @@ namespace IPFinder
                 try { var v4 = props.GetIPv4Properties(); if (v4 != null) { a.Index = v4.Index; a.Dhcp = v4.IsDhcpEnabled; } } catch { }
                 foreach (var ua in props.UnicastAddresses)
                 {
+                    if (ua.Address.IsIPv6LinkLocal) a.LinkLocal = ua.Address;
                     if (ua.Address.AddressFamily != AddressFamily.InterNetwork) continue;
                     string mask = "255.255.0.0";
                     try { if (ua.IPv4Mask != null && ua.IPv4Mask.ToString() != "0.0.0.0") mask = ua.IPv4Mask.ToString(); } catch { }
@@ -1170,7 +1174,7 @@ namespace IPFinder
         }
 
         // Captures for ms milliseconds, returns frames (null on failure).
-        public List<byte[]> Cycle(int ms, Func<bool> stopping)
+        public List<byte[]> Cycle(int ms, Func<bool> stopping, bool requireAdapter = false)
         {
             string o;
             fileFlip ^= 1;
@@ -1209,6 +1213,15 @@ namespace IPFinder
                         names[i].Replace("-", ":").IndexOf(ad.Mac, StringComparison.OrdinalIgnoreCase) >= 0) { wantIf = i; break; }
             }
             try { File.Delete(pcap); File.Delete(etl); } catch { }
+            // Do not attribute another adapter's switch to this cable.
+            if (requireAdapter && filterByName)
+            {
+                var matches = names.Select((name, i) => new { name, i })
+                    .Where(x => x.name.Replace("-", ":").IndexOf(ad.Mac, StringComparison.OrdinalIgnoreCase) >= 0
+                        || x.name.Equals(ad.Description, StringComparison.OrdinalIgnoreCase)).ToList();
+                if (matches.Count != 1 || string.IsNullOrEmpty(ad.Mac)) return null;
+                wantIf = matches[0].i;
+            }
             return frames.Where(f => wantIf < 0 || f.If == wantIf).Select(f => f.Data).ToList();
         }
 
