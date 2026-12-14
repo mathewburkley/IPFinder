@@ -4,13 +4,21 @@ A free, single-file Windows tool for low-voltage and security technicians that f
 camera, access panel or controller plugged into the laptop — **without changing the
 laptop's network settings**. It works on any IP range.
 
-## Tracing a camera cable
+## Tracing a camera cable (Switch tab)
 
-When it's OK to take the camera offline, unplug it and connect the building cable
-to your laptop. Choose **Switch** and **Find switch**. Allow about two minutes
-for an LLDP or CDP announcement. Check **More details** for the full information.
-An intermediate switch can hide announcements or pass along an upstream port.
-**Switch unidentified** means no usable announcement arrived.
+Finds which switch and port a camera's drop lands on.
+
+When it's OK to take the camera offline, unplug it and plug the drop into your
+laptop. Choose **Switch** and **Find switch**. It listens for up to two minutes
+for an LLDP or CDP announcement, then shows the switch name and port, plus the
+model, VLAN and management IP when the switch shares them. Check **More details**
+for the full information, or **Copy switch info** for your notes.
+
+- It only works with managed switches that have LLDP or CDP turned on.
+  **Switch unidentified** means no usable announcement arrived (often an unmanaged switch).
+- A small switch between you and the main switch can hide announcements, or the
+  result may show that small switch instead.
+- It is not a cable tester: it doesn't test PoE, cable length or wiring faults.
 
 **Try blinking port** sends short bursts of local multicast traffic for up to
 five minutes without changing network settings. It needs a local IPv4 or IPv6
@@ -60,6 +68,8 @@ The .exe lands in `bin\Release\net48\IPFinder.exe`.
 | `Program.cs`  | Startup: admin check, single-instance, launches the window.             |
 | `Core.cs`     | The engine: packet capture & parsing, ARP, device table, network config, default-logins. No UI. |
 | `UI.cs`       | The interface: all the custom-drawn controls and the main window.       |
+| `SwitchInfo.cs` | Reads a switch's LLDP / CDP announcement (name, port, VLAN, model).   |
+| `SwitchView.cs` | The Switch tab: finding the switch and blinking the port.             |
 | `app.ico`     | Taskbar / window icon.                                                  |
 | `oui.gz`      | Compressed MAC-prefix → manufacturer table, embedded in the .exe.       |
 

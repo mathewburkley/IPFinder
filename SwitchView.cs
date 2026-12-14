@@ -25,13 +25,22 @@ namespace IPFinder
         readonly TextBox details = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical,
             BorderStyle = BorderStyle.None, BackColor = Theme.Card, ForeColor = Theme.Ink, Font = Theme.F(10) };
 
-        bool switchMode, expanded, searched, failed, blinking;
+        bool switchMode, expanded, searched, failed, blinking, showSteps;
         string cableId;
         SwitchInfo result;
         Task<SwitchInfo> search;
         CancellationTokenSource cancel;
         readonly Stopwatch elapsed = new Stopwatch();
         UdpClient senderSocket;
+
+        // The how-to steps shown before a search, like the Device tab's.
+        static readonly string[] SwitchSteps = {
+            "Unplug the camera and plug the drop into your laptop.",
+            "Press Find switch. It listens for up to two minutes.",
+            "Nothing found? Press Try blinking port and watch the switch lights."
+        };
+        const string SwitchNote = "Works with managed switches that share their name (LLDP or CDP). " +
+            "It doesn't test PoE or the cable itself.";
 
         static Label SwitchLabel(float size, Theme.W weight)
         {
@@ -42,6 +51,7 @@ namespace IPFinder
         {
             Controls.AddRange(new Control[] { deviceTab, switchTab, card });
             card.Controls.AddRange(new Control[] { heading, nameLine, portLine, hint, details, more, find, copy, blink });
+            card.Paint += (s,e) => DrawSwitchSteps(e.Graphics);
             deviceTab.Click += (s,e) => SelectMode(false);
             switchTab.Click += (s,e) => SelectMode(true);
             find.Click += (s,e) => FindSwitch();
@@ -160,18 +170,21 @@ namespace IPFinder
             heading.Text = !up ? "Cable disconnected" : blinking ? "Trying to blink port" :
                 looking ? (cancel.IsCancellationRequested ? "Stopping…" : "Listening for a switch…") :
                 failed ? "Couldn't listen on this adapter" : found ? (result.IsBridge ? "Switch found" : "Network neighbour found") :
-                searched ? "Switch unidentified" : "Find a switch";
+                searched ? "Switch unidentified" : "Plug into the drop";
             nameLine.Text = found ? result.Name ?? result.Mac ?? result.Source : "";
             portLine.Text = blinking ? TimeSpan.FromSeconds(Math.Max(0, 300 - (int)elapsed.Elapsed.TotalSeconds)).ToString(@"mm\:ss") :
                 found ? "Port " + (result.Port ?? "unknown") : "";
-            hint.Text = !up ? "Plug the building cable into your laptop. Check the Ethernet adapter below." :
-                blinking ? "Look for a pulsing activity light. Other ports may flash too. Some switches won’t show it." :
+            hint.Text = blinking ? "Look for a pulsing activity light. Other ports may flash too. Some switches won’t show it." :
                 looking ? "This can take about two minutes. Keep the cable connected." :
                 failed ? "Check the selected Ethernet adapter and administrator access, then try again." :
                 found ? (result.IsBridge ? result.Model ?? result.Description ?? Vendors.Lookup(result.Mac ?? result.Source)
                     : "This device did not confirm it is a switch.") :
-                searched ? "This may be an unmanaged switch, or switch discovery may be turned off." :
-                "1.  Unplug the camera.\r\n\r\n2.  Plug the building cable into your laptop.";
+                searched ? "This may be an unmanaged switch, or switch discovery may be turned off." : "";
+
+            // Nothing to show yet (or no cable): show the steps instead of the empty name/port lines.
+            bool steps = !blinking && !looking && !failed && !found && !searched;
+            if (steps != showSteps) { showSteps = steps; card.Invalidate(); }
+            nameLine.Visible = portLine.Visible = !steps;
             find.Text = looking ? "Stop" : searched || failed ? "Scan again" : "Find switch";
             find.Enabled = looking ? !cancel.IsCancellationRequested : up;
             find.Visible = !blinking;
@@ -201,8 +214,25 @@ namespace IPFinder
             copy.SetBounds(find.Right+gap, y, (w-gap)/2, row);
             more.SetBounds(x, Theme.S(145), w, Theme.S(38));
             int start = more.Visible ? more.Bottom+gap : result != null || blinking ? portLine.Bottom : nameLine.Top;
-            hint.Visible = !details.Visible;
+            hint.Visible = !details.Visible && !showSteps;
             hint.Bounds = details.Bounds = new Rectangle(x, start, w, Math.Max(0, y-gap-start));
+        }
+
+        // Draws the numbered steps and the capability note, the same way the Device tab does.
+        void DrawSwitchSteps(Graphics g)
+        {
+            if (!showSteps) return;
+            Gfx.Hq(g);
+            int x = Theme.S(18), w = card.Width - 2*x, y = nameLine.Top;
+            float dot = Theme.S(24);
+            for (int i = 0; i < SwitchSteps.Length; i++)
+            {
+                Gfx.FillRound(g, Theme.Subtle, new RectangleF(x, y, dot, dot), dot/2);
+                Gfx.TextCenter(g, (i+1).ToString(), Theme.F(9f, Theme.W.Bold), Theme.Ink, new Rectangle(x, y, (int)dot, (int)dot));
+                int h = Gfx.Wrap(g, SwitchSteps[i], Theme.F(10f), Theme.Muted, x + Theme.S(36), y + Theme.S(2), w - Theme.S(36));
+                y += Math.Max((int)dot, h) + Theme.S(12);
+            }
+            Gfx.Wrap(g, SwitchNote, Theme.F(9f), Theme.Muted, x, y + Theme.S(6), w);
         }
 
         // A short burst of local multicast every two seconds. Never toggle the adapter.

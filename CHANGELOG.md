@@ -3,6 +3,13 @@
 What changed in each version of IP Finder. Newest first.
 Download the latest version: https://github.com/mathewburkley/IPFinder/releases/latest
 
+## 2.0 (2026-12-13)
+
+IP Finder now does two jobs: find a device's IP address (Device tab) and find which switch port a drop lands on (Switch tab).
+
+### Changed
+- The Switch tab now shows numbered steps before you start, like the Device tab, plus a short note on what it can and can't do (managed switches only; no PoE or cable testing).
+
 ## 1.9 (2026-12-13)
 
 ### Fixed
