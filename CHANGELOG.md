@@ -3,6 +3,12 @@
 What changed in each version of IP Finder. Newest first.
 Download the latest version: https://github.com/mathewburkley/IPFinder/releases/latest
 
+## 1.9 (2026-12-13)
+
+### Fixed
+- Find switch no longer stops straight away with "Couldn't listen on this adapter" on some laptops.
+- Find switch is less likely to miss a Cisco switch: it now listens for the full two minutes with fewer breaks.
+
 ## 1.8 (2026-12-13)
 
 ### Added

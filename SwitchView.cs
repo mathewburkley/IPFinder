@@ -104,9 +104,12 @@ namespace IPFinder
                 pm.Prepare();
                 var timer = Stopwatch.StartNew();
                 SwitchInfo neighbour = null;
-                while (!token.IsCancellationRequested && timer.Elapsed.TotalSeconds < 100)
+                // Listen in 20-second chunks for about two minutes. Each chunk ends with a short
+                // gap while the capture is saved, so fewer, longer chunks miss fewer announcements.
+                // (Cisco CDP is sent about once a minute, LLDP about every 30 seconds.)
+                while (!token.IsCancellationRequested && timer.Elapsed.TotalSeconds < 120)
                 {
-                    var frames = pm.Cycle(6000, () => token.IsCancellationRequested, true);
+                    var frames = pm.Cycle(20000, () => token.IsCancellationRequested, true);
                     if (frames == null) throw new InvalidOperationException("Cannot capture on selected adapter");
                     foreach (var frame in frames)
                     {

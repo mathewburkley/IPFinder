@@ -1205,23 +1205,21 @@ namespace IPFinder
 
             List<string> names;
             var frames = PcapReader.Read(pcap, out names);
-            int wantIf = -1;
-            if (filterByName && names.Count > 1)
+            int wantIf = -1, matches = 0;
+            if (filterByName && (names.Count > 1 || requireAdapter))
             {
                 for (int i = 0; i < names.Count; i++)
                     if (names[i].IndexOf(ad.Description, StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        names[i].Replace("-", ":").IndexOf(ad.Mac, StringComparison.OrdinalIgnoreCase) >= 0) { wantIf = i; break; }
+                        names[i].Replace("-", ":").IndexOf(ad.Mac, StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        if (wantIf < 0) wantIf = i;
+                        matches++;
+                    }
             }
             try { File.Delete(pcap); File.Delete(etl); } catch { }
-            // Do not attribute another adapter's switch to this cable.
-            if (requireAdapter && filterByName)
-            {
-                var matches = names.Select((name, i) => new { name, i })
-                    .Where(x => x.name.Replace("-", ":").IndexOf(ad.Mac, StringComparison.OrdinalIgnoreCase) >= 0
-                        || x.name.Equals(ad.Description, StringComparison.OrdinalIgnoreCase)).ToList();
-                if (matches.Count != 1 || string.IsNullOrEmpty(ad.Mac)) return null;
-                wantIf = matches[0].i;
-            }
+            // Switch search: if we can't tell which adapter the packets came from, don't guess,
+            // or we might show the switch on another adapter's cable.
+            if (requireAdapter && filterByName && (matches != 1 || string.IsNullOrEmpty(ad.Mac))) return null;
             return frames.Where(f => wantIf < 0 || f.If == wantIf).Select(f => f.Data).ToList();
         }
 
