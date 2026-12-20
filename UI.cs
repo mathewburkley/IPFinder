@@ -853,7 +853,9 @@ namespace IPFinder
             busyConnecting = true;
             UpdateAll();
             var avoid = table.AllKnownIps();
+            if (dev.Gateway != null) avoid.Add(dev.Gateway);   // never take the site router's address, even if it's unplugged
             var key = dev.Key;
+            var deviceMask = dev.Mask;   // only known when the device reported its own settings
             new Thread(() =>
             {
                 string msg; bool err = false;
@@ -863,12 +865,19 @@ namespace IPFinder
                     else
                     {
                         var cur = AdapterInfo.Refresh(a.Id) ?? a;
-                        bool sameNet = cur.Addrs.Any(kv => { uint m = U.IpToUint(kv.Value); return (U.IpToUint(kv.Key) & m) == (U.IpToUint(ip) & m) && !U.IsLinkLocal(kv.Key); });
+                        var mask = NetConfig.LaptopMask(ip, deviceMask, cur.Id);
+                        uint target = U.IpToUint(ip), dm = U.IpToUint(mask);
+                        // The laptop can already reach the device if one of its addresses is on the device's range,
+                        // by the laptop's own mask and, when the device reported one, by the device's mask too.
+                        bool sameNet = cur.Addrs.Any(kv => {
+                            uint mine = U.IpToUint(kv.Key), lm = U.IpToUint(kv.Value);
+                            return !U.IsLinkLocal(kv.Key) && (mine & lm) == (target & lm) && (deviceMask == null || (mine & dm) == (target & dm));
+                        });
                         if (!sameNet)
                         {
-                            var mine = NetConfig.PickIp(ip, cur, avoid);
+                            var mine = NetConfig.PickIp(ip, mask, cur, avoid);
                             if (mine == null) throw new Exception("Couldn't find a free address next to " + ip);
-                            var e2 = NetConfig.Apply(cur, mine);
+                            var e2 = NetConfig.Apply(cur, mine, mask);
                             if (e2 != null) throw new Exception(e2);
                             table.AddOwnIp(mine);
                             NetConfig.AppliedFor = ip;

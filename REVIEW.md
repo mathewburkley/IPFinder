@@ -55,7 +55,8 @@ tracing and port blinking. Both tabs share one adapter selector and Restore butt
 - The redesigned window still needs a bench test on real hardware.
 - A static-IP device that never sends traffic and isn't on a factory-default address stays
   invisible until power-cycled.
-- Connect assumes a /24 on the laptop side and opens `http://`.
+- Connect uses 255.255.255.0 on the laptop unless the device reported its own mask (Hikvision/Dahua
+  discovery). It opens `http://` unless port 80 is closed and 443 is open.
 - IPv6 is not shown.
 - The .exe is not code-signed.
 

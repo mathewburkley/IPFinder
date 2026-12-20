@@ -1837,10 +1837,39 @@ namespace IPFinder
             Log.Write("saved adapter settings: " + sb.ToString().Replace(Environment.NewLine, "; "));
         }
 
-        // Pick a free address next to the device (same /29 block works for any subnet mask down to /29).
-        public static string PickIp(string deviceIp, AdapterInfo a, ICollection<string> avoid)
+        public const string StandardMask = "255.255.255.0";
+
+        // The subnet mask Connect gives the laptop. Hikvision and Dahua discovery replies include the
+        // device's own mask, so use it: the laptop then lands on exactly the device's range.
+        // Otherwise use 255.255.255.0. Also use 255.255.255.0 when the reported mask is odd, or when it is
+        // wider than /24 and would overlap another adapter's range (such as the laptop's Wi-Fi).
+        public static string LaptopMask(string deviceIp, string deviceMask, string adapterId)
+        {
+            if (deviceMask == null) return StandardMask;
+            uint m;
+            try { m = U.IpToUint(deviceMask); } catch { return StandardMask; }   // not an address at all
+            // A real mask is all ones then all zeros: 255.255.254.0 is fine, 255.0.255.0 isn't.
+            // Allow /16 (255.255.0.0) to /30 (255.255.255.252).
+            uint hostBits = ~m;
+            if ((hostBits & (hostBits + 1)) != 0 || m < 0xFFFF0000 || m > 0xFFFFFFFC) return StandardMask;
+            if (m < 0xFFFFFF00)
+            {
+                uint net = U.IpToUint(deviceIp) & m;
+                HashSet<string> gateways;
+                foreach (var other in AdapterInfo.OtherSubnets(adapterId, out gateways))
+                {
+                    uint both = m & other[1];   // the wider of the two masks
+                    if ((net & both) == (other[0] & both)) return StandardMask;
+                }
+            }
+            return U.UintToIp(m);   // rebuilt from the number, so netsh only ever sees digits and dots
+        }
+
+        // Pick a free address next to the device, inside its range (deviceIp + mask).
+        public static string PickIp(string deviceIp, string mask, AdapterInfo a, ICollection<string> avoid)
         {
             uint d = U.IpToUint(deviceIp), block = d & 0xFFFFFFF8;
+            uint m = U.IpToUint(mask), net = d & m, broadcast = net | ~m;
             var cands = new List<uint>();
             for (int k = 1; k < 8; k++)
             {
@@ -1851,7 +1880,8 @@ namespace IPFinder
                 }
             }
             for (uint h = 200; h < 250; h++) cands.Add((d & 0xFFFFFF00) | h);
-            cands = cands.Distinct().Where(c => !avoid.Contains(U.UintToIp(c))).ToList();
+            // Keep addresses inside the device's range. Skip its first (network) and last (broadcast) address.
+            cands = cands.Distinct().Where(c => (c & m) == net && c != net && c != broadcast && !avoid.Contains(U.UintToIp(c))).ToList();
 
             // A busy address answers ARP in milliseconds; only a free one waits for the timeout,
             // so checking up to 20 candidates costs little.
@@ -1867,10 +1897,10 @@ namespace IPFinder
             return null;
         }
 
-        public static string Apply(AdapterInfo a, string ip)
+        public static string Apply(AdapterInfo a, string ip, string mask)
         {
             try { Save(a); } catch (Exception ex) { return "Couldn't save current settings: " + ex.Message; }
-            int rc = Netsh("interface ipv4 set address name=" + a.Index + " source=static address=" + ip + " mask=255.255.255.0");
+            int rc = Netsh("interface ipv4 set address name=" + a.Index + " source=static address=" + ip + " mask=" + mask);
             if (rc != 0) return "Windows refused the address change (see log).";
             AppliedIp = ip;
             appliedId = a.Id;
