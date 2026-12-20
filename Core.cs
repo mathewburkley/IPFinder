@@ -752,7 +752,7 @@ namespace IPFinder
             while ((et == 0x8100 || et == 0x88A8) && f.Length >= off + 4) { et = U.BE16(f, off + 2); off += 4; }
 
             if (et == 0x0806) Arp(f, off, src, t);
-            else if (et == 0x0800) Ipv4(f, off, src, dstGroup, t.IsOwnMac(dst) ? adapter : null, t);
+            else if (et == 0x0800) Ipv4(f, off, src, dst, dstGroup || t.IsOwnMac(dst) ? adapter : null, t);
             else if (et == 0x88CC) Lldp(f, off, src, t);
         }
 
@@ -778,17 +778,18 @@ namespace IPFinder
             }
         }
 
-        static void Ipv4(byte[] f, int o, string src, bool group, AdapterInfo replyAdapter, DeviceTable t)
+        static void Ipv4(byte[] f, int o, string src, string dst, AdapterInfo replyAdapter, DeviceTable t)
         {
             if (f.Length < o + 20 || (f[o] >> 4) != 4) return;
             int ihl = (f[o] & 0xF) * 4;
             int total = U.BE16(f, o + 2);
             int proto = f[o + 9];
             string sip = U.Ip(f, o + 12);
-            // A routed reply has the router's MAC but the remote host's IP. Only learn
-            // plain unicast sources on this adapter's subnets. Still parse discovery
-            // replies below, even from a camera configured for a different subnet.
-            bool local = group || (replyAdapter != null && replyAdapter.OnLink(U.BE32(f, o + 12)));
+            // Routers can forward multicast as well as unicast with their own MAC.
+            // Trust broadcasts and link-local multicast (224.0.0.x) across subnets.
+            // Other sources need to be on our subnet or identify themselves below.
+            bool local = dst == "FF:FF:FF:FF:FF:FF" || (U.BE32(f, o + 16) >> 8) == 0xE00000 ||
+                         (replyAdapter != null && replyAdapter.OnLink(U.BE32(f, o + 12)));
             if (local && U.IsUsableHostIp(sip))
                 t.Observe(src, sip, "ip");
 
