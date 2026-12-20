@@ -1954,5 +1954,24 @@ namespace IPFinder
             catch { }
             return false;
         }
+
+        // The device's web page address. Most devices answer on http:// and send the browser on
+        // to https:// themselves. Newer firmware may serve https:// only, with port 80 closed.
+        // Opening http:// first avoids a certificate warning when the device doesn't need https://.
+        public static string WebAddress(string ip)
+        {
+            if (!PortOpen(ip, 80) && PortOpen(ip, 443)) return "https://" + ip;
+            return "http://" + ip;
+        }
+
+        static bool PortOpen(string ip, int port)
+        {
+            try
+            {
+                using (var client = new TcpClient())
+                    return client.ConnectAsync(ip, port).Wait(1500) && client.Connected;
+            }
+            catch { return false; }   // the device refused the connection
+        }
     }
 }

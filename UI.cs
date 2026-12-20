@@ -875,9 +875,10 @@ namespace IPFinder
                             NetConfig.WaitForAddress(a.Id, mine, 10000);
                         }
                         bool up = NetConfig.Ping(ip);
+                        string url = NetConfig.WebAddress(ip);
                         // Skip the browser if the user closed the app meanwhile: the settings are about to be restored.
-                        if (!closeAfterConnect) Process.Start("explorer.exe", "\"http://" + ip + "\"");   // explorer opens the browser without admin rights
-                        msg = up ? "Connected. Opening " + ip + " in your browser." : ip + " isn't answering ping yet. Opening the browser anyway.";
+                        if (!closeAfterConnect) Process.Start("explorer.exe", "\"" + url + "\"");   // explorer opens the browser without admin rights
+                        msg = up ? "Connected. Opening " + url + " in your browser." : ip + " isn't answering ping yet. Opening the browser anyway.";
                     }
                 }
                 catch (Exception ex) { msg = ex.Message; err = true; Log.Write("connect failed: " + ex); }
