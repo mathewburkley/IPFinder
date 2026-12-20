@@ -20,8 +20,10 @@ Hikvision SADP / Dahua DHDiscover, whose replies carry the device's own mask and
 one-time ARP sweep of factory-default ranges. `Identify` asks a device the laptop can reach
 directly (same range, e.g. after Connect) for its model: ONVIF, UPnP description, Axis's open
 device-info page, SNMP sysDescr, web page title. All read-only, no passwords. `NetConfig` saves/sets/restores the laptop's IP via `netsh` for the
-Connect feature. `Creds` holds the default-login list. `UI.cs` is all hand-drawn WinForms
-controls (GDI+) and the main window, which polls `DeviceTable` on a timer.
+Connect feature. `Creds` holds the default-login list. The main window in `UI.cs` polls
+`DeviceTable` on a timer. `DeviceGrid.cs` filters and sorts a snapshot, keeping the selection
+by device key. `DeviceDetails.cs` shows the selected device. `SwitchView.cs` handles switch
+tracing and port blinking. Both tabs share one adapter selector and Restore button.
 
 ## Constraints for changes
 
@@ -50,7 +52,7 @@ controls (GDI+) and the main window, which polls `DeviceTable` on a timer.
 
 ## Known limitations (not bugs)
 
-- Not yet tested on real hardware or a real Windows laptop.
+- The redesigned window still needs a bench test on real hardware.
 - A static-IP device that never sends traffic and isn't on a factory-default address stays
   invisible until power-cycled.
 - Connect assumes a /24 on the laptop side and opens `http://`.
@@ -63,3 +65,22 @@ controls (GDI+) and the main window, which polls `DeviceTable` on a timer.
   captures as regression tests.
 - `IPFinder.exe --demo` runs the full UI with fake devices and needs no admin rights.
 - A real check still needs a camera and an access panel on a bench.
+
+## Redesign checks
+
+- In demo mode, press **Find device**. The first device should stay selected as six more arrive.
+  Pick the device waiting for DHCP. Copy IP and Connect should be disabled.
+- Sort by IP, resize columns and filter by a partial MAC. Check that Connect always targets the
+  highlighted device. Clear the search and check that the previous selection returns.
+- Switch between dark and light, then restart to check the saved choice. Try a maximized window
+  and a small window. Check login notes, copy buttons, long model names and the status bar.
+- Simulate Connect, stop scanning and switch tabs. Restore should still be available. Also close
+  the window during Connect and verify the app finishes restoring before it exits.
+- Try cancelling a switch search, then find the simulated switch, expand its details and copy
+  the result. Check that starting and stopping the blink timer works and leaving the tab stops it.
+- On a bench, check a direct connection and a switch with several devices. Compare the adapter's
+  original addresses, DHCP mode and gateways before and after Restore and a normal exit.
+  Check unplugging and reconnecting the adapter and tracing a real managed switch.
+
+For a quick fallback, close the test build with its **X** and allow restoration to finish before
+running the [2.0 release](https://github.com/mathewburkley/IPFinder/releases/tag/v2.0).
