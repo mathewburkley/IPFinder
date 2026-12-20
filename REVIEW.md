@@ -40,9 +40,9 @@ tracing and port blinking. Both tabs share one adapter selector and Restore butt
 1. **Packet parsing** (`Analyzer` in `Core.cs`) — offsets and bounds checks. A malformed
    frame must never throw past the per-frame try/catch. Test with `--parse` against real
    captures.
-2. **Router traffic filtering** — the parser must ignore IPs a router forwards from other
-   subnets (only trust broadcast/multicast or traffic addressed to us). Regressions here
-   produce dozens of phantom devices.
+2. **Router traffic filtering** — a reply to the laptop can carry a remote IP and the router's
+   MAC. Learn ordinary unicast sources only on the selected adapter's subnets. Keep ARP,
+   broadcasts, multicast and device discovery replies working across different subnets.
 3. **`NetConfig`** — the save/restore logic, and that Connect never sets a gateway (so the
    tech's Wi-Fi internet keeps working). This is the riskiest part for the user's laptop.
 4. **ARP sweep** — must not touch another active adapter's subnet or the Wi-Fi gateway, and
@@ -65,6 +65,25 @@ tracing and port blinking. Both tabs share one adapter selector and Restore butt
   captures as regression tests.
 - `IPFinder.exe --demo` runs the full UI with fake devices and needs no admin rights.
 - A real check still needs a camera and an access panel on a bench.
+
+## Offline address check
+
+After a Release build, replay the synthetic Ethernet frames with the sample laptop's MAC.
+This reads a file without touching the network.
+
+    .\bin\Release\net48\IPFinder.exe --parse .\tests\address-selection.pcap 02:00:00:00:00:02 | Out-String
+
+Expect 18 frames and four devices. The capture uses made-up addresses.
+
+| Device | Main IP | Other IPs | What to check |
+| --- | --- | --- | --- |
+| Router | 192.0.2.1 | None | Forwarded replies before and after ARP are ignored. |
+| Camera | 198.51.100.64 | 198.51.100.65 | Reversing the ONVIF address list keeps the same main IP. |
+| mDNS responder | 198.51.100.20 | None | An address record for a different host is ignored. |
+| Device changing IP | 198.51.100.81 | 198.51.100.80 | An ARP announcement wins over later traffic from the old IP. |
+
+The file reader has no live adapter mask, so it skips ordinary unicast as address evidence.
+On a bench, also check a same-subnet reply and a camera on a different subnet.
 
 ## Redesign checks
 

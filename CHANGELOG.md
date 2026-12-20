@@ -3,6 +3,12 @@
 What changed in each version of IP Finder. Newest first.
 Download the latest version: https://github.com/mathewburkley/IPFinder/releases/latest
 
+## 2.4 (2026-12-20)
+
+### Fixed
+- Internet replies no longer fill a router's IP list with remote addresses.
+- A camera's main IP stays steady when it lists its addresses in a different order. IP Finder still follows a new address the device announces.
+
 ## 2.3 (2026-12-19)
 
 ### Changed

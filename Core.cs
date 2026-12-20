@@ -328,18 +328,34 @@ namespace IPFinder
         public DateTime First, Last;
         public int Packets;
 
-        public string PrimaryIp
+        enum Evidence { Traffic, Advertised, Confirmed }
+        Evidence primaryEvidence;
+        public string PrimaryIp { get; private set; }
+
+        public void RecordIp(string ip, string method)
         {
-            get
+            // An announcement, DHCP client address or device settings report can tell us
+            // about a real change. Ordinary traffic and lists of aliases shouldn't rotate the UI.
+            bool update = method == "announce" || method == "dhcp" || method == "discovery";
+            Evidence evidence = Evidence.Advertised;
+            if (update || method == "arp" || method == "arpscan") evidence = Evidence.Confirmed;
+            else if (method == "ip" || method == "probe") evidence = Evidence.Traffic;
+
+            bool prefer = update || evidence > primaryEvidence;
+            if (PrimaryIp != null && U.IsLinkLocal(ip) != U.IsLinkLocal(PrimaryIp))
+                prefer = !U.IsLinkLocal(ip);
+            if (PrimaryIp == null || prefer)
             {
-                string best = null; DateTime bt = DateTime.MinValue; bool bestLL = true;
-                foreach (var kv in IpSeen)
-                {
-                    bool ll = U.IsLinkLocal(kv.Key);
-                    if (best == null || (bestLL && !ll) || (ll == bestLL && kv.Value > bt))
-                    { best = kv.Key; bt = kv.Value; bestLL = ll; }
-                }
-                return best;
+                PrimaryIp = ip;
+                primaryEvidence = evidence;
+            }
+
+            IpSeen[ip] = DateTime.Now;
+            Looking.Remove(ip);
+            if (IpSeen.Count > 6)
+            {
+                var oldest = IpSeen.Where(k => k.Key != PrimaryIp).OrderBy(k => k.Value).First();
+                IpSeen.Remove(oldest.Key);
             }
         }
 
@@ -360,7 +376,7 @@ namespace IPFinder
         {
             return new Device
             {
-                Key = Key, Mac = Mac, Vendor = Vendor,
+                Key = Key, Mac = Mac, Vendor = Vendor, PrimaryIp = PrimaryIp, primaryEvidence = primaryEvidence,
                 IpSeen = new Dictionary<string, DateTime>(IpSeen),
                 Looking = new Dictionary<string, DateTime>(Looking),
                 Names = new List<string>(Names),
@@ -416,15 +432,9 @@ namespace IPFinder
             return x;
         }
 
-        void AddIp(Device x, string ip)
+        void AddIp(Device x, string ip, string method)
         {
-            x.IpSeen[ip] = DateTime.Now;
-            x.Looking.Remove(ip);
-            if (x.IpSeen.Count > 6)
-            {
-                var oldest = x.IpSeen.OrderBy(k => k.Value).First().Key;
-                x.IpSeen.Remove(oldest);
-            }
+            x.RecordIp(ip, method);
             // merge an IP-only entry learned from a socket reply
             Device io;
             if (x.Mac != null && d.TryGetValue("ip:" + ip, out io))
@@ -476,7 +486,7 @@ namespace IPFinder
                 if (Skip(mac, ip)) return;
                 var x = Get(mac);
                 if (method != null) x.Methods.Add(method);
-                if (U.IsUsableHostIp(ip)) AddIp(x, ip);
+                if (U.IsUsableHostIp(ip)) AddIp(x, ip, method);
                 version++;
             }
         }
@@ -526,7 +536,7 @@ namespace IPFinder
                 if (Skip(mac, ip)) return;
                 var x = Get(mac);
                 x.Methods.Add("discovery");
-                if (U.IsUsableHostIp(ip)) AddIp(x, ip);
+                if (U.IsUsableHostIp(ip)) AddIp(x, ip, "discovery");
                 if (!string.IsNullOrEmpty(mask)) x.Mask = mask;
                 if (U.IsUsableHostIp(gw)) { x.Gateway = gw; x.Looking.Remove(gw); }   // "0.0.0.0" = no gateway set
                 version++;
@@ -560,8 +570,8 @@ namespace IPFinder
                         x = new Device { Key = "ip:" + ip, Mac = null, Vendor = "", First = DateTime.Now };
                         d[x.Key] = x;
                     }
-                    x.IpSeen[ip] = DateTime.Now;
                 }
+                x.RecordIp(ip, method);
                 x.Last = DateTime.Now;
                 if (method != null) x.Methods.Add(method);
                 if (names != null) foreach (var n in names) AddNameTo(x, n);
@@ -705,12 +715,12 @@ namespace IPFinder
         static readonly Regex Scope = new Regex(@"onvif://www\.onvif\.org/(name|hardware)/([^\s<]+)", RegexOptions.IgnoreCase);
         static readonly Regex UrlIp = new Regex(@"https?://(\d{1,3}(?:\.\d{1,3}){3})");
 
-        public static void Frame(byte[] f, DeviceTable t)
+        public static void Frame(byte[] f, DeviceTable t, AdapterInfo adapter = null)
         {
-            try { Inner(f, t); } catch { }
+            try { Inner(f, t, adapter); } catch { }
         }
 
-        static void Inner(byte[] f, DeviceTable t)
+        static void Inner(byte[] f, DeviceTable t, AdapterInfo adapter)
         {
             if (f.Length < 14) return;
             if ((f[6] & 1) != 0) return;                     // multicast source MAC = invalid
@@ -718,14 +728,13 @@ namespace IPFinder
             if (src == "00:00:00:00:00:00" || t.IsOwnMac(src)) return;
             string dst = U.Mac(f, 0);
             bool dstGroup = (f[0] & 1) != 0;
-            bool toUs = t.IsOwnMac(dst);
 
             int off = 12;
             int et = U.BE16(f, off); off += 2;
             while ((et == 0x8100 || et == 0x88A8) && f.Length >= off + 4) { et = U.BE16(f, off + 2); off += 4; }
 
             if (et == 0x0806) Arp(f, off, src, t);
-            else if (et == 0x0800) Ipv4(f, off, src, dstGroup || toUs, t);
+            else if (et == 0x0800) Ipv4(f, off, src, dstGroup, t.IsOwnMac(dst) ? adapter : null, t);
             else if (et == 0x88CC) Lldp(f, off, src, t);
         }
 
@@ -751,16 +760,19 @@ namespace IPFinder
             }
         }
 
-        static void Ipv4(byte[] f, int o, string src, bool localScope, DeviceTable t)
+        static void Ipv4(byte[] f, int o, string src, bool group, AdapterInfo replyAdapter, DeviceTable t)
         {
             if (f.Length < o + 20 || (f[o] >> 4) != 4) return;
             int ihl = (f[o] & 0xF) * 4;
             int total = U.BE16(f, o + 2);
             int proto = f[o + 9];
             string sip = U.Ip(f, o + 12);
-            // Only trust the source IP of broadcast/multicast traffic or traffic sent to us
-            // (routers forward unicast with foreign source IPs).
-            if (localScope && U.IsUsableHostIp(sip)) t.Observe(src, sip, "ip");
+            // A routed reply has the router's MAC but the remote host's IP. Only learn
+            // plain unicast sources on this adapter's subnets. Still parse discovery
+            // replies below, even from a camera configured for a different subnet.
+            bool local = group || (replyAdapter != null && replyAdapter.OnLink(U.BE32(f, o + 12)));
+            if (local && U.IsUsableHostIp(sip))
+                t.Observe(src, sip, "ip");
 
             if (proto != 17) return;
             int u = o + ihl;
@@ -780,7 +792,8 @@ namespace IPFinder
                 if (ips.Count > 0 || names.Count > 0)
                 {
                     t.Observe(src, null, "onvif");
-                    foreach (var ip in ips) t.Observe(src, ip, "onvif");
+                    // Prefer the address that sent the reply over other advertised interfaces.
+                    foreach (var ip in ips.OrderByDescending(ip => ip == sip)) t.Observe(src, ip, "onvif");
                     foreach (var n in names) t.Name(src, n);
                 }
             }
@@ -800,7 +813,7 @@ namespace IPFinder
                     if (model != null) t.Name(src, model);
                 }
             }
-            else if (sport == 5353) Mdns(f, p, plen, src, t);
+            else if (sport == 5353) Mdns(f, p, plen, src, sip, t);
         }
 
         static void Dhcp(byte[] f, int p, int len, string src, DeviceTable t)
@@ -891,7 +904,7 @@ namespace IPFinder
             }
         }
 
-        static void Mdns(byte[] b, int o, int len, string src, DeviceTable t)
+        static void Mdns(byte[] b, int o, int len, string src, string sip, DeviceTable t)
         {
             if (len < 12) return;
             int flags = U.BE16(b, o + 2);
@@ -908,7 +921,9 @@ namespace IPFinder
                 if (p > end) return;
                 if (type == 1 && rdlen == 4)
                 {
-                    t.Observe(src, U.Ip(b, rd), "mdns");
+                    // A responder can include address records for other hosts.
+                    if (U.Ip(b, rd) != sip) continue;
+                    t.Observe(src, sip, "mdns");
                     var n = name.EndsWith(".local") ? name.Substring(0, name.Length - 6) : name;
                     if (n.Length > 0 && !n.StartsWith("_")) t.Name(src, n);
                 }
@@ -975,6 +990,16 @@ namespace IPFinder
         public List<string> Gateways = new List<string>();
 
         public string Ipv4 { get { return Addrs.Count > 0 ? Addrs[0].Key : null; } }
+
+        public bool OnLink(uint ip)
+        {
+            foreach (var addr in Addrs)
+            {
+                uint mask = U.IpToUint(addr.Value);
+                if (mask != 0 && (U.IpToUint(addr.Key) & mask) == (ip & mask)) return true;
+            }
+            return false;
+        }
 
         static readonly string[] Skip = { "virtual", "hyper-v", "vmware", "virtualbox", "tap-", "tunnel", "vpn", "loopback", "bluetooth",
             "wan miniport", "npcap", "wintun", "wireguard", "fortinet", "anyconnect", "juniper", "zscaler", "pangp", "globalprotect", "docker", "wsl" };
@@ -1319,7 +1344,9 @@ namespace IPFinder
                         Thread.Sleep(1000); continue;
                     }
                     fails = 0;
-                    foreach (var f in frames) Analyzer.Frame(f, t);
+                    // DHCP or Connect may have changed the selected adapter since startup.
+                    var current = AdapterInfo.Refresh(ad.Id);
+                    foreach (var f in frames) Analyzer.Frame(f, t, current);
                     if (cycle < 3 || frames.Count > 0) Log.Write("capture cycle " + cycle + ": " + frames.Count + " frames");
                     cycle++;
                 }
