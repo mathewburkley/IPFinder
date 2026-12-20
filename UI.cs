@@ -594,8 +594,13 @@ namespace IPFinder
             };
             var sorted = list.OrderBy(d => d.PrimaryIp == null).ThenBy(d => d.PrimaryIp == null ? 0 : U.IpToUint(d.PrimaryIp));
             foreach (var d in sorted)
+            {
+                // A device can include tabs or line breaks in its name. Keep each
+                // field on one line before formatting it for Excel or Notepad.
                 rows.Add(new[] { d.PrimaryIp ?? "", d.Mac ?? "", DeviceGrid.MakerOf(d), DeviceGrid.ModelOf(d),
-                                 d.Mask ?? "", d.Gateway ?? "", string.Join(" ", d.OtherIps), DeviceGrid.StatusOf(d) });
+                                 d.Mask ?? "", d.Gateway ?? "", string.Join(" ", d.OtherIps), DeviceGrid.StatusOf(d) }
+                    .Select(v => v.Replace("\r\n", " ").Replace('\r', ' ').Replace('\n', ' ').Replace('\t', ' ').Trim()).ToArray());
+            }
             return rows;
         }
 
