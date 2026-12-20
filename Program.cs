@@ -11,6 +11,31 @@ namespace IPFinder
     static class Program
     {
         public const string Version = "2.5";   // bump on every push, and add a CHANGELOG.md section (see AGENTS.md)
+        public const string DownloadPage = "https://github.com/mathewburkley/IPFinder/releases/latest";
+
+        // Asks GitHub for the newest release. Returns its version (e.g. "2.6") when it's newer than
+        // this copy, otherwise null. With no internet (common on site) it just returns null.
+        public static string NewerVersion()
+        {
+            try
+            {
+                System.Net.ServicePointManager.SecurityProtocol |= System.Net.SecurityProtocolType.Tls12;
+                var request = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(
+                    "https://api.github.com/repos/mathewburkley/IPFinder/releases/latest");
+                request.UserAgent = "IPFinder";   // GitHub refuses requests without one
+                request.Timeout = request.ReadWriteTimeout = 8000;
+                using (var response = request.GetResponse())
+                using (var reader = new System.IO.StreamReader(response.GetResponseStream()))
+                {
+                    // The reply is JSON with a line like "tag_name": "v2.6".
+                    var match = System.Text.RegularExpressions.Regex.Match(reader.ReadToEnd(), "\"tag_name\"\\s*:\\s*\"v?(\\d+(\\.\\d+)+)\"");
+                    // System.Version compares numbers, so 2.10 counts as newer than 2.9.
+                    if (match.Success && new System.Version(match.Groups[1].Value) > new System.Version(Version)) return match.Groups[1].Value;
+                }
+            }
+            catch (Exception ex) { Log.Write("update check: " + ex.Message); }
+            return null;
+        }
 
         // This version's notes from CHANGELOG.md (embedded in the .exe), for Help → About.
         public static string WhatsNew()

@@ -259,6 +259,7 @@ namespace IPFinder
 
         readonly FlatButton appearance = new FlatButton("", FlatButton.Kind.Subtle) { Chevron = true };
         readonly FlatButton moreBtn = new FlatButton("•••", FlatButton.Kind.Subtle) { AccessibleName = "More options" };
+        readonly FlatButton update = new FlatButton("", FlatButton.Kind.Secondary, "\uE896") { Visible = false };
         readonly Label title = Caption(18, Theme.W.Bold), subtitle = Caption();
         readonly FlatButton adapter = new FlatButton("", FlatButton.Kind.Secondary, "\uE7F4") { Chevron = true, AccessibleName = "Wired adapter" };
         readonly FlatButton scan = new FlatButton("Find device", FlatButton.Kind.Primary, "\uE72C");
@@ -305,7 +306,7 @@ namespace IPFinder
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
             SetupSwitch();
-            Controls.AddRange(new Control[] { appearance, moreBtn, title, subtitle, adapter, scan,
+            Controls.AddRange(new Control[] { update, appearance, moreBtn, title, subtitle, adapter, scan,
                 searchBox, scanStatus, results, inspector, footer, toast });
             searchBox.Controls.AddRange(new Control[] { searchHint, filter, magnifier });
             results.Controls.AddRange(new Control[] { emptyTitle, emptyHelp, grid, count });
@@ -317,6 +318,8 @@ namespace IPFinder
             toast.Visible = false;
             tips.SetToolTip(moreBtn, "More options");
             tips.SetToolTip(appearance, "Appearance");
+            tips.SetToolTip(update, "Download the newest IP Finder from GitHub");
+            update.Click += (s, e) => { try { Process.Start("explorer.exe", "\"" + Program.DownloadPage + "\""); } catch { } };
             appearance.Click += (s, e) => ShowThemeMenu();
             moreBtn.Click += (s, e) => ShowMoreMenu();
             adapter.Click += (s, e) => ShowAdapterMenu();
@@ -338,7 +341,7 @@ namespace IPFinder
             restore.Click += (s, e) => RestoreNetwork();
             Resize += (s, e) => DoLayout();
             FormClosing += OnClosingForm;
-            Shown += (s, e) => { ApplyTheme(); DoLayout(); StartupRestore(); };
+            Shown += (s, e) => { ApplyTheme(); DoLayout(); StartupRestore(); CheckForUpdate(); };
             FormClosed += (s, e) => { anim.Dispose(); tips.Dispose(); };
 
             RefreshAdapters();
@@ -397,6 +400,8 @@ namespace IPFinder
             switchTab.SetBounds(deviceTab.Right + gap, 0, Theme.S(148), nav);
             moreBtn.SetBounds(w - pad - Theme.S(40), Theme.S(4), Theme.S(40), nav - Theme.S(8));
             appearance.SetBounds(moreBtn.Left - Theme.S(108), moreBtn.Top, Theme.S(104), moreBtn.Height);
+            int updateWidth = Gfx.Measure(update.Text, Theme.F(update.FontPt, Theme.W.Semibold)).Width + Theme.S(48);
+            update.SetBounds(appearance.Left - Theme.S(8) - updateWidth, moreBtn.Top, updateWidth, moreBtn.Height);
 
             int barH = Theme.S(44);
             footer.SetBounds(0, h - barH, w, barH);
@@ -471,6 +476,27 @@ namespace IPFinder
                 e.Graphics.DrawLine(pen, 0, deviceTab.Bottom, ClientSize.Width, deviceTab.Bottom);
                 e.Graphics.DrawLine(pen, 0, footer.Top - 1, ClientSize.Width, footer.Top - 1);
             }
+        }
+
+        // Techs often run an old copy off a USB stick. Ask GitHub in the background and show a
+        // download button at the top when a newer version exists. Nothing appears when offline.
+        void CheckForUpdate()
+        {
+            new Thread(() =>
+            {
+                var newer = Program.NewerVersion();
+                if (newer == null) return;
+                try
+                {
+                    BeginInvoke(new Action(() => {
+                        if (closing) return;
+                        update.Text = "Version " + newer + " available";
+                        update.Visible = true;
+                        DoLayout();
+                    }));
+                }
+                catch (InvalidOperationException) { }   // the window closed before GitHub answered
+            }) { IsBackground = true }.Start();
         }
 
         void ShowThemeMenu()

@@ -55,6 +55,9 @@ flash too. Stop blinking and reconnect the camera when you're finished.
 
 ## Download
 
+IP Finder checks GitHub when it opens. If a newer version exists, a **Version X available** button
+appears at the top; click it to open the download page. Nothing is shown when you are offline.
+
 Get the newest **IPFinder.exe** from
 [Releases → Latest](https://github.com/mathewburkley/IPFinder/releases/latest), then
 right-click it → **Run as administrator**. It's one file; nothing to install.
