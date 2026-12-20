@@ -524,14 +524,63 @@ namespace IPFinder
             var menu = MenuRenderer.CreateMenu();
             var restore = new ToolStripMenuItem("Restore my network settings") { Enabled = NetConfig.Pending && !busyConnecting };
             restore.Click += (s, e) => RestoreNetwork();
+            var copyList = new ToolStripMenuItem("Copy device list") { Enabled = snapshot.Count > 0 };
+            copyList.Click += (s, e) => CopyText(DeviceList('\t'), "Device list");
+            var saveList = new ToolStripMenuItem("Save device list as CSV…") { Enabled = snapshot.Count > 0 };
+            saveList.Click += (s, e) => BeginInvoke(new Action(SaveDeviceList));
             var credsItem = new ToolStripMenuItem("Default logins (view / edit list)…");
             credsItem.Click += (s, e) => Creds.OpenFile();
             var logs = new ToolStripMenuItem("Open log folder");
             logs.Click += (s, e) => { try { Process.Start("explorer.exe", "\"" + Log.Dir + "\""); } catch { } };
             var about = new ToolStripMenuItem("About IP Finder");
             about.Click += (s, e) => BeginInvoke(new Action(ShowAbout));
-            menu.Items.Add(restore); menu.Items.Add(credsItem); menu.Items.Add(logs); menu.Items.Add(new ToolStripSeparator()); menu.Items.Add(about);
+            menu.Items.Add(restore); menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(copyList); menu.Items.Add(saveList); menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(credsItem); menu.Items.Add(logs); menu.Items.Add(new ToolStripSeparator()); menu.Items.Add(about);
             menu.Show(moreBtn, new Point(moreBtn.Width - Theme.S(230), moreBtn.Height + Theme.S(2)));
+        }
+
+        // Every device found, in IP order, for as-builts and service tickets.
+        // Tabs (sep '\t') paste straight into Excel or a Word table. Commas (sep ',') make a CSV file.
+        string DeviceList(char sep)
+        {
+            var lines = new List<string> { ListRow(sep, "IP address", "MAC address", "Manufacturer", "Model", "Other IPs", "Status") };
+            var sorted = snapshot.OrderBy(d => d.PrimaryIp == null).ThenBy(d => d.PrimaryIp == null ? 0 : U.IpToUint(d.PrimaryIp));
+            foreach (var d in sorted)
+                lines.Add(ListRow(sep, d.PrimaryIp ?? "", d.Mac ?? "", DeviceGrid.MakerOf(d), DeviceGrid.ModelOf(d),
+                                  string.Join(" ", d.OtherIps), DeviceGrid.StatusOf(d)));
+            return string.Join("\r\n", lines) + "\r\n";
+        }
+
+        static string ListRow(char sep, params string[] values)
+        {
+            return string.Join(sep.ToString(), values.Select(v =>
+            {
+                // Model names come from the devices themselves. A name starting with = + - or @
+                // would run as a formula in Excel, so a leading ' keeps it plain text.
+                if (v.Length > 0 && "=+-@".IndexOf(v[0]) >= 0) v = "'" + v;
+                // In a CSV file a value containing a comma or quote must be wrapped in quotes.
+                if (sep == ',' && (v.Contains(",") || v.Contains("\""))) v = "\"" + v.Replace("\"", "\"\"") + "\"";
+                return v;
+            }));
+        }
+
+        void SaveDeviceList()
+        {
+            using (var dialog = new SaveFileDialog {
+                Title = "Save device list", Filter = "CSV file (*.csv)|*.csv", DefaultExt = "csv",
+                FileName = "IP Finder devices " + DateTime.Now.ToString("yyyy-MM-dd HHmm") + ".csv"
+            })
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                try
+                {
+                    // UTF-8 with a byte order mark so Excel shows names with accents correctly.
+                    File.WriteAllText(dialog.FileName, DeviceList(','), new System.Text.UTF8Encoding(true));
+                    ShowToast("Device list saved", false);
+                }
+                catch (Exception ex) { ShowToast("Couldn't save the list: " + ex.Message, true); }
+            }
         }
 
         void ShowAbout()

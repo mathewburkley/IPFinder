@@ -11,6 +11,8 @@ end of a cable. Discovery leaves the laptop's IP address alone.
    Press **Stop** to finish early. **Scan again** starts a fresh list.
 3. Pick a row to see its IP addresses, manufacturer, model, discovery methods and available default
    login. Click a column heading to sort, drag its edge to resize, or right-click a row to copy a value.
+   **••• → Copy device list** puts every device (IP, MAC, maker, model) on the clipboard, ready to
+   paste into Excel or a service ticket. **Save device list as CSV…** saves the same list as a file.
 4. Press **Ctrl+F** to search by IP, MAC, model or manufacturer. **Esc** in the search box clears it.
    If the search hides your selection, pick a visible row before connecting.
 5. **Copy IP** puts the address on the clipboard. **Connect & open web page** may temporarily
