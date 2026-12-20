@@ -3,6 +3,18 @@
 What changed in each version of IP Finder. Newest first.
 Download the latest version: https://github.com/mathewburkley/IPFinder/releases/latest
 
+## 2.1 (2026-12-19)
+
+### Added
+- Search by IP, MAC, model or manufacturer. Sort and resize columns or right-click a result to copy a value.
+- Choose dark or light mode. IP Finder remembers your choice.
+
+### Changed
+- Resize or maximize the window. Discover devices keeps the list beside the selected device, its IP and any default login.
+- Trace switch port puts the port number first and shows the switch announcement alongside it.
+- The bottom bar shows link speed, laptop IP and a Restore button whenever network settings need restoring.
+- Demo mode now shows seven sample devices.
+
 ## 2.0 (2026-12-13)
 
 IP Finder now does two jobs: find a device's IP address (Device tab) and find which switch port a drop lands on (Switch tab).
