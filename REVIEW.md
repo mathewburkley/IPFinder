@@ -92,7 +92,7 @@ the table should show the new IP, with the old one under Other IPs.
 
 ## Redesign checks
 
-- In demo mode, press **Find device**. The first device should stay selected as six more arrive.
+- In demo mode, press **Find device**. The first device should stay selected as seven more arrive. The two Dahua cameras at 192.168.1.108 should both show **Duplicate IP** in red.
   Pick the device waiting for DHCP. Copy IP and Connect should be disabled.
 - Sort by IP, resize columns and filter by a partial MAC. Check that Connect always targets the
   highlighted device. Clear the search and check that the previous selection returns.

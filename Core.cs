@@ -325,6 +325,7 @@ namespace IPFinder
         public bool Dhcp;
         public string Mask, Gateway;   // only when the device reported its own settings (e.g. Hikvision/Dahua discovery)
         public string Location;        // its UPnP description page, from its UPnP announcement
+        public List<string> SameIpAs = new List<string>();   // MACs of other devices with the same main IP (filled by Snapshot)
         public DateTime First, Last;
         public int Packets;
 
@@ -592,7 +593,13 @@ namespace IPFinder
 
         public List<Device> Snapshot()
         {
-            lock (L) return d.Values.OrderBy(v => v.First).Select(v => v.Clone()).ToList();
+            List<Device> list;
+            lock (L) list = d.Values.OrderBy(v => v.First).Select(v => v.Clone()).ToList();
+            // Two devices (two MACs) using the same main IP is an address conflict the tech needs to see.
+            foreach (var x in list)
+                if (x.Mac != null && x.PrimaryIp != null)
+                    x.SameIpAs = list.Where(o => o != x && o.Mac != null && o.PrimaryIp == x.PrimaryIp).Select(o => o.Mac).ToList();
+            return list;
         }
 
         public List<string> AllKnownIps()

@@ -107,5 +107,5 @@ hardware yet. The .exe is not code-signed, so Windows SmartScreen may warn on fi
 
 ## Handy flags
 
-- `IPFinder.exe --demo` — seven sample devices and a simulated switch. Connect, Restore and port blinking are simulated. No admin rights needed.
+- `IPFinder.exe --demo` — eight sample devices (two share an IP) and a simulated switch. Connect, Restore and port blinking are simulated. No admin rights needed.
 - `IPFinder.exe --parse <capture.pcapng>` — parse a saved capture and print what it finds (dev/test).

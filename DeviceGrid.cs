@@ -97,6 +97,7 @@ namespace IPFinder
         public static string StatusOf(Device d)
         {
             if (d.PrimaryIp == null) return d.Dhcp ? "Waiting for DHCP" : "No IP yet";
+            if (d.SameIpAs.Count > 0) return "Duplicate IP";
             return U.IsLinkLocal(d.PrimaryIp) ? "Link-local" : "IP found";
         }
 
@@ -213,6 +214,17 @@ namespace IPFinder
             menu.Show(Cursor.Position);
         }
 
+        // A duplicate IP shows its status in red. This runs just before each cell is drawn,
+        // so the colour also follows a Dark/Light switch.
+        protected override void OnCellFormatting(DataGridViewCellFormattingEventArgs e)
+        {
+            base.OnCellFormatting(e);
+            if (e.RowIndex < 0 || e.ColumnIndex != Status) return;
+            var device = Rows[e.RowIndex].Tag as Device;
+            if (device != null && device.PrimaryIp != null && device.SameIpAs.Count > 0)
+                e.CellStyle.ForeColor = e.CellStyle.SelectionForeColor = Theme.Error;
+        }
+
         protected override void OnCellPainting(DataGridViewCellPaintingEventArgs e)
         {
             base.OnCellPainting(e);
@@ -239,9 +251,10 @@ namespace IPFinder
                     g.FillRectangle(brush, e.CellBounds.Left, e.CellBounds.Top, Theme.S(3), e.CellBounds.Height);
             if (col == Status)
             {
-                bool hasIp = ((Device)Rows[e.RowIndex].Tag)?.PrimaryIp != null;
+                var device = (Device)Rows[e.RowIndex].Tag;
+                var dot = device?.PrimaryIp == null ? Theme.Unidentified : device.SameIpAs.Count > 0 ? Theme.Error : Theme.Live;
                 Gfx.Hq(g);
-                Gfx.Dot(g, hasIp ? Theme.Live : Theme.Unidentified, rect.Left + Theme.S(12), rect.Top + rect.Height / 2, Theme.S(6));
+                Gfx.Dot(g, dot, rect.Left + Theme.S(12), rect.Top + rect.Height / 2, Theme.S(6));
             }
             e.Handled = true;
         }

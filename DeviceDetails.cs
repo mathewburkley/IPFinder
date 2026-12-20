@@ -53,6 +53,7 @@ namespace IPFinder
             login = null;
             if (d != null)
             {
+                if (d.SameIpAs.Count > 0) Add("Duplicate IP", "Also used by " + string.Join(", ", d.SameIpAs));
                 Add("Model", DeviceGrid.ModelOf(d));
                 Add("Also known as", string.Join(", ", d.BestNames.Skip(1)));
                 Add("Manufacturer", DeviceGrid.MakerOf(d));

@@ -698,6 +698,7 @@ namespace IPFinder
             connect.Text = busyConnecting ? "Setting up laptop…" :
                 d != null && d.Key == connectedKey ? "Open web page again" : "Connect & open web page";
             connectHint.Text = wrongPort ? "Scan again on this adapter before connecting." :
+                hasIp && d.SameIpAs.Count > 0 ? "Another device uses this IP too. Unplug one first, or Connect may reach the wrong device." :
                 d != null && !hasIp && d.Dhcp ? "Waiting for DHCP. Connect the device to a DHCP network or use its maker’s tool to set an IP." :
                 "Connect may change your laptop IP. Use Restore or close IP Finder to undo it.";
         }
@@ -914,9 +915,11 @@ namespace IPFinder
                     () => { t.Observe("00:0F:E5:7A:11:04", "192.168.0.251", "arp"); t.Name("00:0F:E5:7A:11:04", "LP1502"); },
                     () => { t.NetInfo("74:C9:29:76:AA:09", "192.168.1.108", "255.255.255.0", "192.168.1.1"); t.Name("74:C9:29:76:AA:09", "IPC-HDW5442T"); },
                     () => { t.Observe("E4:30:22:8A:01:29", "192.168.40.23", "onvif"); t.Name("E4:30:22:8A:01:29", "QND-7022R"); },
-                    () => t.Observe("02:46:38:25:EB:04", "169.254.22.7", "mdns")
+                    () => t.Observe("02:46:38:25:EB:04", "169.254.22.7", "mdns"),
+                    // A second new Dahua camera on the same factory default address: shows the duplicate IP warning.
+                    () => { t.NetInfo("74:C9:29:81:3C:5E", "192.168.1.108", "255.255.255.0", "192.168.1.1"); t.Name("74:C9:29:81:3C:5E", "IPC-HFW2431S"); }
                 };
-                int[] delays = { 1600, 900, 1900, 1000, 800, 800, 800, 800 };
+                int[] delays = { 1600, 900, 1900, 1000, 800, 800, 800, 800, 900 };
                 for (int i = 0; i < script.Length && run; i++)
                 {
                     var until = DateTime.Now.AddMilliseconds(delays[i]);
