@@ -328,29 +328,40 @@ namespace IPFinder
         public DateTime First, Last;
         public int Packets;
 
-        enum Evidence { Traffic, Advertised, Confirmed }
-        Evidence primaryEvidence;
+        // The main IP is the address the device is using now. Traffic the device sends from an
+        // address proves it uses it. An address in a list it advertises (ONVIF, mDNS, SSDP, LLDP)
+        // or an ARP probe for an address it doesn't have yet is only a claim.
         public string PrimaryIp { get; private set; }
+        bool primarySent;          // the device has sent traffic from PrimaryIp
+        DateTime primaryHeard;     // when it last did
+        const int QuietSeconds = 10;
 
         public void RecordIp(string ip, string method)
         {
-            // An announcement, DHCP client address or device settings report can tell us
-            // about a real change. Ordinary traffic and lists of aliases shouldn't rotate the UI.
-            bool update = method == "announce" || method == "dhcp" || method == "discovery";
-            Evidence evidence = Evidence.Advertised;
-            if (update || method == "arp" || method == "arpscan") evidence = Evidence.Confirmed;
-            else if (method == "ip" || method == "probe") evidence = Evidence.Traffic;
+            var now = DateTime.Now;
+            // The device said "this is my address": an ARP announcement, a DHCP request or its maker's discovery reply.
+            bool announced = method == "announce" || method == "dhcp" || method == "discovery";
+            bool sent = announced || method == "arp" || method == "arpscan" || method == "ip";
 
-            bool prefer = update || evidence > primaryEvidence;
-            if (PrimaryIp != null && U.IsLinkLocal(ip) != U.IsLinkLocal(PrimaryIp))
-                prefer = !U.IsLinkLocal(ip);
-            if (PrimaryIp == null || prefer)
+            if (ip == PrimaryIp)
             {
-                PrimaryIp = ip;
-                primaryEvidence = evidence;
+                if (sent) { primarySent = true; primaryHeard = now; }
+            }
+            else
+            {
+                bool take;
+                if (PrimaryIp == null) take = true;
+                // A normal address beats a link-local (169.254.x.x) one.
+                else if (U.IsLinkLocal(ip) != U.IsLinkLocal(PrimaryIp)) take = !U.IsLinkLocal(ip);
+                // An advertised address never replaces one we already have.
+                else if (!sent) take = false;
+                // Follow the device to a new address when it announces it, when we only had an
+                // advertised address, or when the old address has gone quiet (the tech changed the IP).
+                else take = announced || !primarySent || (now - primaryHeard).TotalSeconds >= QuietSeconds;
+                if (take) { PrimaryIp = ip; primarySent = sent; primaryHeard = now; }
             }
 
-            IpSeen[ip] = DateTime.Now;
+            IpSeen[ip] = now;
             Looking.Remove(ip);
             if (IpSeen.Count > 6)
             {
@@ -376,7 +387,7 @@ namespace IPFinder
         {
             return new Device
             {
-                Key = Key, Mac = Mac, Vendor = Vendor, PrimaryIp = PrimaryIp, primaryEvidence = primaryEvidence,
+                Key = Key, Mac = Mac, Vendor = Vendor, PrimaryIp = PrimaryIp, primarySent = primarySent, primaryHeard = primaryHeard,
                 IpSeen = new Dictionary<string, DateTime>(IpSeen),
                 Looking = new Dictionary<string, DateTime>(Looking),
                 Names = new List<string>(Names),

@@ -85,6 +85,11 @@ Expect 18 frames and four devices. The capture uses made-up addresses.
 The file reader has no live adapter mask, so it skips ordinary unicast as address evidence.
 On a bench, also check a same-subnet reply and a camera on a different subnet.
 
+The main IP follows a device to a new address only when it announces the change or its old
+address has been quiet for 10 seconds. The file reader replays frames instantly, so check
+this on a bench: during a scan, change a camera's IP in its web page. Within about 10 seconds
+the table should show the new IP, with the old one under Other IPs.
+
 ## Redesign checks
 
 - In demo mode, press **Find device**. The first device should stay selected as six more arrive.
