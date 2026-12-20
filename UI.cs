@@ -42,6 +42,8 @@ namespace IPFinder
         public static readonly Color Ink = Color.FromArgb(17, 17, 17);         // main text, primary buttons
         public static readonly Color Muted = Color.FromArgb(94, 92, 87);       // secondary text (passes contrast on white)
         public static readonly Color Live = Color.FromArgb(31, 157, 85);       // "device is talking right now" dot
+        public static readonly Color Accent = Color.FromArgb(0, 104, 93);
+        public static readonly Color Selection = Color.FromArgb(213, 241, 235);
         public static readonly Color Unidentified = Color.FromArgb(162, 89, 0);
         public static readonly Color Error = Color.FromArgb(180, 35, 24);      // problems
         public static readonly Color OnInkMuted = Color.FromArgb(184, 184, 190); // grey text on black

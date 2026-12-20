@@ -1,0 +1,249 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Linq;
+using System.Windows.Forms;
+
+namespace IPFinder
+{
+    // The grid shows a filtered view of the scanner's snapshot. It never edits that snapshot.
+    class DeviceGrid : DataGridView
+    {
+        const int Model = 0, Ip = 1, Maker = 2, Mac = 3, Status = 4;
+        int sortBy = -1;
+        bool descending, updating;
+        string selectedKey;
+        List<Device> devices = new List<Device>();
+        string filter = "";
+
+        public Device Selected { get; private set; }
+        public event Action DeviceChanged;
+        public event Action<string, string> CopyRequested;
+
+        public DeviceGrid()
+        {
+            DoubleBuffered = true;
+            AccessibleName = "Discovered devices";
+            ReadOnly = true;
+            AllowUserToAddRows = AllowUserToDeleteRows = AllowUserToResizeRows = false;
+            MultiSelect = RowHeadersVisible = EnableHeadersVisualStyles = false;
+            SelectionMode = DataGridViewSelectionMode.FullRowSelect;
+            BorderStyle = BorderStyle.None;
+            CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal;
+            ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.None;
+            ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
+            ColumnHeadersHeight = Theme.S(36);
+            AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+            AddColumn("Model", 21, 108);
+            AddColumn("IP address", 18, 124);
+            AddColumn("Manufacturer", 17, 107);
+            AddColumn("MAC address", 23, 148);
+            AddColumn("Status", 21, 134);
+            Columns[Ip].DefaultCellStyle.Font = Columns[Mac].DefaultCellStyle.Font = Theme.F(10, monospace: true);
+            Columns[Status].DefaultCellStyle.Padding = new Padding(Theme.S(21), 0, 0, 0);
+            Columns[Status].DefaultCellStyle.Font = Theme.F(9);
+            ApplyTheme();
+            Resize += (s, e) => FitColumns();
+            ColumnHeaderMouseClick += (s, e) => {
+                if (e.Button == MouseButtons.Left && e.ColumnIndex >= 0) SortOn(e.ColumnIndex);
+            };
+        }
+
+        void AddColumn(string title, float weight, int minWidth)
+        {
+            Columns.Add(new DataGridViewTextBoxColumn {
+                HeaderText = title, FillWeight = weight, MinimumWidth = Theme.S(minWidth),
+                SortMode = DataGridViewColumnSortMode.Programmatic
+            });
+        }
+
+        public void ApplyTheme()
+        {
+            BackgroundColor = Theme.Card;
+            GridColor = Theme.Border;
+            DefaultCellStyle = new DataGridViewCellStyle {
+                BackColor = Theme.Card, ForeColor = Theme.Ink, Font = Theme.F(9.5f),
+                SelectionBackColor = Theme.Selection, SelectionForeColor = Theme.Ink,
+                Padding = new Padding(Theme.S(8), 0, Theme.S(3), 0)
+            };
+            ColumnHeadersDefaultCellStyle = new DataGridViewCellStyle {
+                BackColor = Theme.Subtle, ForeColor = Theme.Muted, Font = Theme.F(9, Theme.W.Semibold),
+                SelectionBackColor = Theme.Subtle, SelectionForeColor = Theme.Ink,
+                Alignment = DataGridViewContentAlignment.MiddleLeft, Padding = DefaultCellStyle.Padding
+            };
+            Columns[Ip].DefaultCellStyle.SelectionForeColor = Theme.Accent;
+            Columns[Status].DefaultCellStyle.ForeColor = Theme.Muted;
+        }
+
+        // On narrow screens the same information fits on two lines per device.
+        void FitColumns()
+        {
+            if (Width == 0) return;
+            bool maker = Width >= Theme.S(690), mac = Width >= Theme.S(550);
+            if (Columns[Maker].Visible == maker && Columns[Mac].Visible == mac) return;
+            updating = true;
+            if (CurrentCell != null) CurrentCell = Rows[CurrentCell.RowIndex].Cells[Model];
+            Columns[Maker].Visible = maker;
+            Columns[Mac].Visible = mac;
+            foreach (DataGridViewRow row in Rows) row.Height = RowHeight();
+            updating = false;
+            Invalidate();
+        }
+
+        int RowHeight() { return Theme.S(Columns[Maker].Visible ? 43 : 50); }
+        public static string ModelOf(Device d) { return d.BestNames.FirstOrDefault() ?? "Unknown model"; }
+        public static string MakerOf(Device d) { return string.IsNullOrEmpty(d.Vendor) ? "Unknown" : d.Vendor; }
+        public static string StatusOf(Device d)
+        {
+            if (d.PrimaryIp == null) return d.Dhcp ? "Waiting for DHCP" : "No IP yet";
+            return U.IsLinkLocal(d.PrimaryIp) ? "Link-local" : "IP found";
+        }
+
+        static string ValueOf(Device d, int column)
+        {
+            switch (column)
+            {
+                case Model: return ModelOf(d);
+                case Ip: return d.PrimaryIp;
+                case Maker: return MakerOf(d);
+                case Mac: return d.Mac;
+                default: return StatusOf(d);
+            }
+        }
+
+        static bool Matches(Device d, string query)
+        {
+            if (query.Length == 0) return true;
+            string text = string.Join(" ", d.BestNames.Concat(d.IpSeen.Keys).Concat(new[] { MakerOf(d), d.Mac }));
+            if (text.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            var compact = query.Replace(":", "").Replace("-", "").Replace(".", "");
+            return compact.Length >= 2 && d.Mac != null &&
+                d.Mac.Replace(":", "").IndexOf(compact, StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        void SortOn(int column)
+        {
+            descending = sortBy == column && !descending;
+            sortBy = column;
+            foreach (DataGridViewColumn c in Columns)
+                c.HeaderCell.SortGlyphDirection = c.Index != column ? SortOrder.None :
+                    descending ? SortOrder.Descending : SortOrder.Ascending;
+            RefreshRows(devices, filter);
+        }
+
+        public void RefreshRows(List<Device> snapshot, string query)
+        {
+            devices = snapshot;
+            filter = query.Trim();
+            if (devices.Count == 0) selectedKey = null;
+            if (selectedKey == null && devices.Count > 0) selectedKey = devices[0].Key;
+
+            // An IP-only reply can later merge into a row with a MAC. Follow it only
+            // when that address now belongs to exactly one device.
+            if (selectedKey != null && selectedKey.StartsWith("ip:"))
+            {
+                var matches = devices.Where(d => d.IpSeen.ContainsKey(selectedKey.Substring(3))).ToList();
+                if (matches.Count == 1) selectedKey = matches[0].Key;
+            }
+
+            var visible = devices.Where(d => Matches(d, filter));
+            if (sortBy == Ip)
+            {
+                // Numeric order puts .9 before .100. Missing addresses always go last.
+                visible = visible.OrderBy(d => d.PrimaryIp == null)
+                    .ThenBy(d => d.PrimaryIp == null ? 0L : (descending ? -1L : 1L) * U.IpToUint(d.PrimaryIp));
+            }
+            else if (sortBy >= 0)
+                visible = descending ? visible.OrderByDescending(d => ValueOf(d, sortBy)) : visible.OrderBy(d => ValueOf(d, sortBy));
+
+            updating = true;
+            try
+            {
+                int index = 0, selected = -1;
+                foreach (var d in visible)
+                {
+                    if (index == Rows.Count) { Rows.Add(); Rows[index].Height = RowHeight(); }
+                    var row = Rows[index];
+                    row.Tag = d;
+                    for (int col = Model; col <= Status; col++)
+                    {
+                        var value = ValueOf(d, col) ?? "—";
+                        if ((string)row.Cells[col].Value != value) row.Cells[col].Value = value;
+                    }
+                    if (d.Key == selectedKey) selected = index;
+                    index++;
+                }
+                while (Rows.Count > index) Rows.RemoveAt(Rows.Count - 1);
+                if (selected < 0)
+                {
+                    CurrentCell = null;
+                    ClearSelection();
+                }
+                else if (CurrentCell == null || CurrentCell.RowIndex != selected || !Rows[selected].Selected)
+                    CurrentCell = Rows[selected].Cells[Model];
+                Selected = selected < 0 ? null : (Device)Rows[selected].Tag;
+            }
+            finally { updating = false; }
+            DeviceChanged?.Invoke();
+        }
+
+        protected override void OnSelectionChanged(EventArgs e)
+        {
+            base.OnSelectionChanged(e);
+            if (updating) return;
+            Selected = SelectedRows.Count == 0 ? null : SelectedRows[0].Tag as Device;
+            if (Selected != null) selectedKey = Selected.Key;
+            DeviceChanged?.Invoke();
+        }
+
+        protected override void OnCellMouseDown(DataGridViewCellMouseEventArgs e)
+        {
+            base.OnCellMouseDown(e);
+            if (e.Button != MouseButtons.Right || e.RowIndex < 0 || e.ColumnIndex < 0) return;
+            var row = Rows[e.RowIndex];
+            CurrentCell = row.Cells[e.ColumnIndex];
+            var device = (Device)row.Tag;
+            var menu = new ContextMenuStrip { Renderer = new LightRenderer(), ShowImageMargin = false, Font = Theme.F(10) };
+            foreach (int col in new[] { e.ColumnIndex, Ip, Mac, Model, Maker, Status }.Distinct())
+            {
+                string label = Columns[col].HeaderText, value = ValueOf(device, col);
+                if (value != null) menu.Items.Add("Copy " + label, null, (s, args) => CopyRequested?.Invoke(value, label));
+            }
+            menu.Closed += (s, args) => menu.Dispose();
+            menu.Show(Cursor.Position);
+        }
+
+        protected override void OnCellPainting(DataGridViewCellPaintingEventArgs e)
+        {
+            base.OnCellPainting(e);
+            if (e.RowIndex < 0 || e.ColumnIndex < 0) return;
+            var rect = e.CellBounds;
+            var g = e.Graphics;
+            bool selected = (e.State & DataGridViewElementStates.Selected) != 0;
+            int col = e.ColumnIndex;
+            bool stacked = (col == Model && !Columns[Maker].Visible) || (col == Ip && !Columns[Mac].Visible);
+            if (stacked)
+            {
+                e.PaintBackground(e.ClipBounds, true);
+                rect.Inflate(-Theme.S(10), -Theme.S(5));
+                rect.Height /= 2;
+                var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis;
+                Gfx.Text(g, (string)e.Value, e.CellStyle.Font, selected ? e.CellStyle.SelectionForeColor : Theme.Ink, rect, flags);
+                rect.Y += rect.Height;
+                var other = Rows[e.RowIndex].Cells[col == Model ? Maker : Mac];
+                Gfx.Text(g, (string)other.Value, Theme.F(8.5f, monospace: col == Ip), Theme.Muted, rect, flags);
+            }
+            else e.Paint(e.ClipBounds, DataGridViewPaintParts.All);
+            if (col == Model && selected)
+                using (var brush = new SolidBrush(Theme.Accent))
+                    g.FillRectangle(brush, e.CellBounds.Left, e.CellBounds.Top, Theme.S(3), e.CellBounds.Height);
+            if (col == Status)
+            {
+                bool hasIp = ((Device)Rows[e.RowIndex].Tag)?.PrimaryIp != null;
+                Gfx.Hq(g);
+                Gfx.Dot(g, hasIp ? Theme.Live : Theme.Unidentified, rect.Left + Theme.S(12), rect.Top + rect.Height / 2, Theme.S(6));
+            }
+            e.Handled = true;
+        }
+    }
+}
