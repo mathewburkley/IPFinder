@@ -8,6 +8,14 @@ IP Finder is a small Windows tool that helps security-system technicians find th
 address of a camera or access panel plugged into their laptop. See `README.md` for what
 it does and `REVIEW.md` for the architecture and the risky areas.
 
+It gets used in two ways. Every change must work for both:
+
+- **One device, plugged in directly** (the main use). The tech often changes the device's IP,
+  so the table must follow the device to its new address.
+- **A site switch with many devices.** A tech plugs into a switch with no site information
+  and needs every device and its IP. The router and other traffic must not add fake
+  devices or addresses.
+
 ## The owner is learning to code
 
 Mat owns this project and is using it to learn C# and Git. So:
