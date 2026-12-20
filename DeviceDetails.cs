@@ -7,7 +7,7 @@ using System.Windows.Forms;
 namespace IPFinder
 {
     // The middle of the inspector scrolls independently of Copy IP and Connect.
-    class DeviceDetails : Smooth
+    class DeviceDetails : Control
     {
         readonly FlatButton copyUser = new FlatButton("Copy", FlatButton.Kind.Secondary) { FontPt = 8.5f };
         readonly FlatButton copyPass = new FlatButton("Copy", FlatButton.Kind.Secondary) { FontPt = 8.5f };
@@ -16,10 +16,12 @@ namespace IPFinder
         Cred login;
         string username, password;
         int loginTop, fieldsTop;
+        public string DeviceKey => device?.Key;
         public event Action<string, string> CopyRequested;
 
         public DeviceDetails()
         {
+            DoubleBuffered = ResizeRedraw = true;
             TabStop = false;
             Controls.AddRange(new Control[] { copyUser, copyPass });
             copyUser.AccessibleName = "Copy default username";

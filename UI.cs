@@ -135,16 +135,6 @@ namespace IPFinder
 
     }
 
-    // Double buffering keeps the scrolling details panel from flashing on refresh.
-    class Smooth : Control
-    {
-        public Smooth()
-        {
-            DoubleBuffered = true;
-            ResizeRedraw = true;
-        }
-    }
-
     // Use the Windows button's keyboard, focus and click behaviour with our own colours.
     class FlatButton : Button
     {
@@ -215,6 +205,14 @@ namespace IPFinder
     class MenuRenderer : ToolStripProfessionalRenderer
     {
         public MenuRenderer() : base(new MenuColors()) { }
+
+        public static ContextMenuStrip CreateMenu()
+        {
+            var menu = new ContextMenuStrip { Renderer = new MenuRenderer(), ShowImageMargin = false, Font = Theme.F(10) };
+            menu.Closed += (s, e) => menu.Dispose();
+            return menu;
+        }
+
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e) { e.TextColor = e.Item.Enabled ? Theme.Ink : Theme.Muted; base.OnRenderItemText(e); }
         class MenuColors : ProfessionalColorTable
         {
@@ -247,7 +245,8 @@ namespace IPFinder
         int lastVersion = -1;
         bool closing, busyConnecting;
         volatile bool closeAfterConnect;   // also read by the Connect background thread
-        readonly System.Windows.Forms.Timer anim = new System.Windows.Forms.Timer { Interval = 100 };
+        // Pulse uses the original 33 ms interval for its port activity bursts.
+        readonly System.Windows.Forms.Timer anim = new System.Windows.Forms.Timer { Interval = 33 };
 
         readonly FlatButton appearance = new FlatButton("", FlatButton.Kind.Subtle) { Chevron = true };
         readonly FlatButton moreBtn = new FlatButton("•••", FlatButton.Kind.Subtle) { AccessibleName = "More options" };
@@ -327,7 +326,7 @@ namespace IPFinder
             grid.CopyRequested += CopyText;
             info.CopyRequested += CopyText;
             connect.Click += (s, e) => OnConnect(grid.Selected);
-            restore.Click += (s, e) => RestoreNetwork(false);
+            restore.Click += (s, e) => RestoreNetwork();
             Resize += (s, e) => DoLayout();
             FormClosing += OnClosingForm;
             Shown += (s, e) => { ApplyTheme(); DoLayout(); StartupRestore(); };
@@ -469,17 +468,9 @@ namespace IPFinder
             }
         }
 
-        // Menus use the same palette as the rest of the window.
-        ContextMenuStrip NewMenu()
-        {
-            var menu = new ContextMenuStrip { Renderer = new MenuRenderer(), ShowImageMargin = false, Font = Theme.F(10) };
-            menu.Closed += (s, e) => menu.Dispose();
-            return menu;
-        }
-
         void ShowThemeMenu()
         {
-            var menu = NewMenu();
+            var menu = MenuRenderer.CreateMenu();
             foreach (bool dark in new[] { true, false })
             {
                 var item = new ToolStripMenuItem((dark == Theme.Dark ? "✓  " : "     ") + (dark ? "Dark" : "Light"));
@@ -508,7 +499,7 @@ namespace IPFinder
         {
             RefreshAdapters();
             if (adapters.Count == 0) return;
-            var menu = NewMenu();
+            var menu = MenuRenderer.CreateMenu();
             foreach (var a in adapters)
             {
                 var item = new ToolStripMenuItem((a.Id == selectedAdapterId ? "✓  " : "     ") + a.Name + "  —  " + (a.Up ? "connected" : "no cable") + "   (" + a.Description + ")");
@@ -525,9 +516,9 @@ namespace IPFinder
 
         void ShowMoreMenu()
         {
-            var menu = NewMenu();
+            var menu = MenuRenderer.CreateMenu();
             var restore = new ToolStripMenuItem("Restore my network settings") { Enabled = NetConfig.Pending && !busyConnecting };
-            restore.Click += (s, e) => RestoreNetwork(false);
+            restore.Click += (s, e) => RestoreNetwork();
             var credsItem = new ToolStripMenuItem("Default logins (view / edit list)…");
             credsItem.Click += (s, e) => Creds.OpenFile();
             var logs = new ToolStripMenuItem("Open log folder");
@@ -620,8 +611,7 @@ namespace IPFinder
         void ShowSelection()
         {
             var d = grid.Selected;
-            if (d?.Key != (info.Tag as string)) detailsHost.AutoScrollPosition = Point.Empty;
-            info.Tag = d?.Key;
+            if (d?.Key != info.DeviceKey) detailsHost.AutoScrollPosition = Point.Empty;
             info.SetDevice(d);
             FitDetails();
             UpdateActions();
@@ -711,7 +701,8 @@ namespace IPFinder
             footer.BackColor = pending ? Theme.Selection : Theme.Bg;
             network.ForeColor = pending ? Theme.Accent : Theme.Muted;
             network.Text = !pending ? "Laptop network settings unchanged" :
-                NetConfig.AppliedIp == null ? "Restore needed" : "Temporary IP " + NetConfig.AppliedIp + " · Restores on exit";
+                NetConfig.AppliedIp == null ? "Restore needed" :
+                NetConfig.AppliedIp == cur?.Ipv4 ? "Temporary IP · Restores on exit" : "Temporary IP " + NetConfig.AppliedIp;
             restore.Enabled = !busyConnecting;
             if (restore.Visible != pending) { restore.Visible = pending; DoLayout(); }
         }
@@ -784,13 +775,13 @@ namespace IPFinder
             }) { IsBackground = true }.Start();
         }
 
-        void RestoreNetwork(bool silent)
+        void RestoreNetwork()
         {
             if (busyConnecting || !NetConfig.Pending) return;
             string err = demo ? DemoScanner.FakeRestore() : NetConfig.Restore();
             connectedKey = null;
             RefreshAdapters();
-            if (!silent) ShowToast(err == null ? "Network settings restored." : "Restore failed: " + err, err != null);
+            ShowToast(err == null ? "Network settings restored." : "Restore failed: " + err, err != null);
             UpdateAll();
         }
 

@@ -35,9 +35,9 @@ namespace IPFinder
             ColumnHeadersHeight = Theme.S(36);
             AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
             AddColumn("Model", 21, 108);
-            AddColumn("IP address", 18, 124);
+            AddColumn("IP address", 21, 124);
             AddColumn("Manufacturer", 17, 107);
-            AddColumn("MAC address", 23, 148);
+            AddColumn("MAC address", 23, 155);
             AddColumn("Status", 21, 134);
             Columns[Ip].DefaultCellStyle.Font = Columns[Mac].DefaultCellStyle.Font = Theme.F(10, monospace: true);
             Columns[Status].DefaultCellStyle.Padding = new Padding(Theme.S(21), 0, 0, 0);
@@ -204,13 +204,12 @@ namespace IPFinder
             var row = Rows[e.RowIndex];
             CurrentCell = row.Cells[e.ColumnIndex];
             var device = (Device)row.Tag;
-            var menu = new ContextMenuStrip { Renderer = new MenuRenderer(), ShowImageMargin = false, Font = Theme.F(10) };
+            var menu = MenuRenderer.CreateMenu();
             foreach (int col in new[] { e.ColumnIndex, Ip, Mac, Model, Maker, Status }.Distinct())
             {
                 string label = Columns[col].HeaderText, value = ValueOf(device, col);
                 if (value != null) menu.Items.Add("Copy " + label, null, (s, args) => CopyRequested?.Invoke(value, label));
             }
-            menu.Closed += (s, args) => menu.Dispose();
             menu.Show(Cursor.Position);
         }
 
