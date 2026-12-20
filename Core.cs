@@ -331,7 +331,7 @@ namespace IPFinder
 
         // The main IP is the address the device is using now. Traffic the device sends from an
         // address proves it uses it. An address in a list it advertises (ONVIF, mDNS, SSDP, LLDP)
-        // or an ARP probe for an address it doesn't have yet is only a claim.
+        // is only a claim.
         public string PrimaryIp { get; private set; }
         bool primarySent;          // the device has sent traffic from PrimaryIp
         DateTime primaryHeard;     // when it last did
@@ -518,9 +518,22 @@ namespace IPFinder
                 if (Skip(mac, ip)) return;
                 var x = Get(mac);
                 if (method != null) x.Methods.Add(method);
-                if (U.IsUsableHostIp(ip)) AddIp(x, ip, method);
+                if (U.IsUsableHostIp(ip))
+                {
+                    // An ARP probe asks if an address is free. Don't assign it to this
+                    // device or merge it with a different device already using it.
+                    if (method == "probe") RememberQuestion(x, ip);
+                    else AddIp(x, ip, method);
+                }
                 version++;
             }
+        }
+
+        static void RememberQuestion(Device x, string ip)
+        {
+            if (x.IpSeen.ContainsKey(ip)) return;
+            x.Looking[ip] = DateTime.Now;
+            if (x.Looking.Count > 6) x.Looking.Remove(x.Looking.OrderBy(k => k.Value).First().Key);
         }
 
         public void LookingFor(string mac, string ip)
@@ -528,10 +541,7 @@ namespace IPFinder
             lock (L)
             {
                 if (Skip(mac, null) || !U.IsUsableHostIp(ip) || OwnIps.Contains(ip)) return;   // asking for the laptop isn't useful info
-                var x = Get(mac);
-                if (x.IpSeen.ContainsKey(ip)) return;
-                x.Looking[ip] = DateTime.Now;
-                if (x.Looking.Count > 6) x.Looking.Remove(x.Looking.OrderBy(k => k.Value).First().Key);
+                RememberQuestion(Get(mac), ip);
                 version++;
             }
         }
@@ -633,10 +643,14 @@ namespace IPFinder
                 lastVersion = version;
                 list = d.Values.OrderBy(v => v.First).Select(v => v.Clone()).ToList();
             }
-            // Two devices (two MACs) using the same main IP is an address conflict the tech needs to see.
-            foreach (var x in list)
-                if (x.Mac != null && x.PrimaryIp != null)
-                    x.SameIpAs = list.Where(o => o != x && o.Mac != null && o.PrimaryIp == x.PrimaryIp).Select(o => o.Mac).ToList();
+            // Group once by main IP. Only devices in the same group need comparing.
+            var groups = list.Where(x => x.Mac != null && x.PrimaryIp != null).GroupBy(x => x.PrimaryIp);
+            foreach (var group in groups)
+            {
+                if (group.Count() < 2) continue;
+                foreach (var x in group)
+                    x.SameIpAs = group.Where(other => other != x).Select(other => other.Mac).ToList();
+            }
             return list;
         }
 
@@ -810,7 +824,7 @@ namespace IPFinder
             if (t.IsOwnMac(sha)) return;
             if (op == 1)
             {
-                if (spa == "0.0.0.0") t.Observe(sha, tpa, "probe");          // address-conflict probe: device is claiming tpa
+                if (spa == "0.0.0.0") t.Observe(sha, tpa, "probe");          // checking whether tpa is free
                 else if (spa == tpa) t.Observe(sha, spa, "announce");        // gratuitous ARP
                 else { t.Observe(sha, spa, "arp"); t.LookingFor(sha, tpa); }  // asking for its gateway / a peer
             }
