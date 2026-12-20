@@ -15,7 +15,9 @@ end of a cable. Discovery leaves the laptop's IP address alone.
    in the heading ticks every row shown). **Export** below the table copies the ticked devices to the
    clipboard, or saves them as a CSV file for Excel or a lined-up text file for Notepad. With nothing
    ticked, it exports every device. The list has IP, MAC, maker, model, subnet mask, gateway, other
-   IPs and status. A tick only chooses what to export; Connect and the details use the highlighted row.
+   IPs and status. A tick only chooses what to export. Connect and the details use the highlighted row.
+   If a ticked IP later matches multiple devices, **Review ticks** appears. Check the MAC addresses
+   and tick the devices you want before exporting.
 4. Press **Ctrl+F** to search by IP, MAC, model or manufacturer. **Esc** in the search box clears it.
    If the search hides your selection, pick a visible row before connecting.
 5. **Copy IP** puts the address on the clipboard. **Connect & open web page** may temporarily
@@ -52,7 +54,10 @@ flash too. Stop blinking and reconnect the camera when you're finished.
 - Sends discovery probes (ONVIF / UPnP / mDNS) and checks common factory-default
   addresses (Hikvision, Dahua, Axis, Mercury, etc.) by raw ARP.
 - Shows **Gateway** when a device reports it. **Looking for** shows a recent address the
-  device asked about, which may belong to another device.
+  device asked about, including an address it is checking before use. **Duplicate IP** lists
+  the other MAC addresses using the same main IP.
+- Follows a camera to a new IP when it announces the change or after the old IP has been
+  quiet for ten seconds and the camera has sent traffic from the new IP.
 - **Default login** panel shows the common default username/password for the detected
   maker, from an editable list (see below).
 

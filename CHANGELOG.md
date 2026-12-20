@@ -3,6 +3,20 @@
 What changed in each version of IP Finder. Newest first.
 Download the latest version: https://github.com/mathewburkley/IPFinder/releases/latest
 
+## 2.8 (2026-12-20)
+
+### Fixed
+- IP Finder can follow a camera after just one packet from its new IP once the old IP has been quiet for ten seconds.
+- Forwarded multicast traffic no longer replaces the router's address with a remote IP.
+- A device checking whether an address is free now shows it under Looking for without triggering a false Duplicate IP warning.
+- When a device changes IP, Connect and Export stop using its old subnet mask and gateway.
+- Connect can find a free laptop address beyond the nearest few addresses on small subnets. It avoids gateways reported by other devices too.
+- If a ticked IP turns out to belong to multiple devices, Export shows Review ticks so you can choose the right one.
+- Tabs and line breaks in device names stay within one field in clipboard, CSV and text exports.
+
+### Changed
+- Checking for duplicate IPs is faster on switches with many devices.
+
 ## 2.7 (2026-12-20)
 
 ### Added
