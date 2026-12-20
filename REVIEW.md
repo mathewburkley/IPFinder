@@ -111,5 +111,18 @@ the table should show the new IP, with the old one under Other IPs.
   original addresses, DHCP mode and gateways before and after Restore and a normal exit.
   Check unplugging and reconnecting the adapter and tracing a real managed switch.
 
+## 2.6 checks
+
+- In demo mode, the two Dahua cameras at 192.168.1.108 show **Duplicate IP** in red. Select one: the
+  details name the other MAC and the Connect hint warns about it. Switch Light/Dark: the red follows.
+- **••• → Copy device list**, paste into Excel: one row per device, in IP order. **Save device list as
+  CSV…** and open the file in Excel.
+- Run a copy built with an older `Version` while online: **Version X available** appears at the top
+  and opens the releases page. Offline, nothing appears and nothing slows down.
+- On a bench, Connect to a camera with HTTP turned off: the browser opens `https://`. A camera that
+  serves both should still open `http://`.
+- On a bench, set a Hikvision or Dahua camera to a /26 (255.255.255.192) and Connect: the laptop
+  gets an address inside that range with the same mask. Check Restore afterwards as usual.
+
 For a quick fallback, close the test build with its **X** and allow restoration to finish before
 running the [2.0 release](https://github.com/mathewburkley/IPFinder/releases/tag/v2.0).

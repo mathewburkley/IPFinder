@@ -3,6 +3,17 @@
 What changed in each version of IP Finder. Newest first.
 Download the latest version: https://github.com/mathewburkley/IPFinder/releases/latest
 
+## 2.6 (2026-12-20)
+
+### Added
+- Two devices using the same IP now show Duplicate IP in red, and the details panel names the other device's MAC.
+- ••• → Copy device list puts every device (IP, MAC, maker, model) on the clipboard, ready to paste into Excel or a service ticket. Save device list as CSV… saves it as a file.
+- When a newer version is on GitHub, a Version X available button appears at the top. Click it to download.
+
+### Changed
+- Connect opens the device's page with https:// when the device only serves HTTPS.
+- When a Hikvision or Dahua camera reports its own subnet mask, Connect puts your laptop on exactly that range instead of always using 255.255.255.0.
+
 ## 2.5 (2026-12-20)
 
 ### Fixed
