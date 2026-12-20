@@ -40,9 +40,9 @@ tracing and port blinking. Both tabs share one adapter selector and Restore butt
 1. **Packet parsing** (`Analyzer` in `Core.cs`) — offsets and bounds checks. A malformed
    frame must never throw past the per-frame try/catch. Test with `--parse` against real
    captures.
-2. **Router traffic filtering** — a reply to the laptop can carry a remote IP and the router's
-   MAC. Learn ordinary unicast sources only on the selected adapter's subnets. Keep ARP,
-   broadcasts, multicast and device discovery replies working across different subnets.
+2. **Router traffic filtering** — forwarded unicast and multicast can carry a remote IP and
+   the router's MAC. Keep ARP, broadcasts, link-local multicast and device discovery replies
+   working across different subnets.
 3. **`NetConfig`** — the save/restore logic, and that Connect never sets a gateway (so the
    tech's Wi-Fi internet keeps working). This is the riskiest part for the user's laptop.
 4. **ARP sweep** — must not touch another active adapter's subnet or the Wi-Fi gateway, and
@@ -69,8 +69,15 @@ tracing and port blinking. Both tabs share one adapter selector and Restore butt
 
 ## Offline address check
 
-After a Release build, replay the synthetic Ethernet frames with the sample laptop's MAC.
-This reads a file without touching the network.
+After a Release build, run the offline tests in Windows PowerShell. They replay the sample
+capture and check the ten-second timer, network settings, duplicate IPs and export selection.
+They use made-up devices and never apply network settings or send packets.
+
+    powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\tests\Regression.ps1
+
+The execution policy applies only to this PowerShell process.
+
+To see the original capture results separately, replay the frames with the sample laptop's MAC.
 
     .\bin\Release\net48\IPFinder.exe --parse .\tests\address-selection.pcap 02:00:00:00:00:02 | Out-String
 
@@ -86,10 +93,10 @@ Expect 18 frames and four devices. The capture uses made-up addresses.
 The file reader has no live adapter mask, so it skips ordinary unicast as address evidence.
 On a bench, also check a same-subnet reply and a camera on a different subnet.
 
-The main IP follows a device to a new address only when it announces the change or its old
-address has been quiet for 10 seconds. The file reader replays frames instantly, so check
-this on a bench: during a scan, change a camera's IP in its web page. Within about 10 seconds
-the table should show the new IP, with the old one under Other IPs.
+The main IP follows an announcement immediately. When the laptop sees traffic from a new
+address, the table checks again after ten seconds of silence from the old address. An advertised
+alias alone doesn't qualify. On a bench, change a camera's IP while scanning. Check that the old
+IP moves to Other IPs and its mask and gateway disappear until the camera reports fresh settings.
 
 ## Redesign checks
 
