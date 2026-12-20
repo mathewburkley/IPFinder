@@ -72,8 +72,10 @@ tracing and port blinking. Both tabs share one adapter selector and Restore butt
   Pick the device waiting for DHCP. Copy IP and Connect should be disabled.
 - Sort by IP, resize columns and filter by a partial MAC. Check that Connect always targets the
   highlighted device. Clear the search and check that the previous selection returns.
-- Switch between dark and light, then restart to check the saved choice. Try a maximized window
-  and a small window. Check login notes, copy buttons, long model names and the status bar.
+- Click **Light** in the appearance menu, then reopen it and choose **Dark**. Test the actual
+  menu clicks so a crash while closing a menu gets caught. Restart to check the saved choice.
+- Try a maximized window and a small window. Check login notes, copy buttons, long model names
+  and the status bar.
 - Simulate Connect, stop scanning and switch tabs. Restore should still be available. Also close
   the window during Connect and verify the app finishes restoring before it exits.
 - Try cancelling a switch search, then find the simulated switch, expand its details and copy

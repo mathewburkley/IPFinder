@@ -209,7 +209,9 @@ namespace IPFinder
         public static ContextMenuStrip CreateMenu()
         {
             var menu = new ContextMenuStrip { Renderer = new MenuRenderer(), ShowImageMargin = false, Font = Theme.F(10) };
-            menu.Closed += (s, e) => menu.Dispose();
+            // WinForms still needs the menu after Closed to finish the click.
+            // Queue cleanup for the next pass through the UI message loop.
+            menu.Closed += (s, e) => menu.BeginInvoke(new Action(menu.Dispose));
             return menu;
         }
 

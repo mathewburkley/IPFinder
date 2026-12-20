@@ -3,6 +3,11 @@
 What changed in each version of IP Finder. Newest first.
 Download the latest version: https://github.com/mathewburkley/IPFinder/releases/latest
 
+## 2.2 (2026-12-19)
+
+### Fixed
+- Choosing Light or Dark now applies the theme without crashing IP Finder. The same fix covers the adapter menu, More options and right-click copying.
+
 ## 2.1 (2026-12-19)
 
 ### Added
