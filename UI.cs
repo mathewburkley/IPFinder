@@ -922,8 +922,7 @@ namespace IPFinder
             if (ip == null || a == null || a.Id != scanAdapterId || busyConnecting) return;
             busyConnecting = true;
             UpdateAll();
-            var avoid = table.AllKnownIps();
-            if (dev.Gateway != null) avoid.Add(dev.Gateway);   // never take the site router's address, even if it's unplugged
+            var avoid = table.AllKnownIps();   // includes gateways reported by any device on the switch
             var key = dev.Key;
             var deviceMask = dev.Mask;   // only known when the device reported its own settings
             new Thread(() =>

@@ -340,6 +340,8 @@ namespace IPFinder
 
         void SetPrimary(string ip, bool sent, DateTime heard)
         {
+            // These settings and the UPnP page belong to the old address.
+            Mask = Gateway = Location = null;
             previousIp = PrimaryIp;
             PrimaryIp = ip;
             primarySent = sent;
@@ -567,8 +569,12 @@ namespace IPFinder
                 var x = Get(mac);
                 x.Methods.Add("discovery");
                 if (U.IsUsableHostIp(ip)) AddIp(x, ip, "discovery");
-                if (!string.IsNullOrEmpty(mask)) x.Mask = mask;
-                if (U.IsUsableHostIp(gw)) { x.Gateway = gw; x.Looking.Remove(gw); }   // "0.0.0.0" = no gateway set
+                if (ip != null && ip == x.PrimaryIp)
+                {
+                    x.Mask = string.IsNullOrEmpty(mask) ? null : mask;
+                    x.Gateway = U.IsUsableHostIp(gw) ? gw : null;   // "0.0.0.0" clears a previous gateway
+                    if (x.Gateway != null) x.Looking.Remove(x.Gateway);
+                }
                 version++;
             }
         }
@@ -639,7 +645,12 @@ namespace IPFinder
             lock (L)
             {
                 var s = new HashSet<string>();
-                foreach (var v in d.Values) { foreach (var i in v.IpSeen.Keys) s.Add(i); foreach (var i in v.Looking.Keys) s.Add(i); }
+                foreach (var v in d.Values)
+                {
+                    s.UnionWith(v.IpSeen.Keys);
+                    s.UnionWith(v.Looking.Keys);
+                    if (v.Gateway != null) s.Add(v.Gateway);
+                }
                 return s.ToList();
             }
         }
@@ -1888,6 +1899,7 @@ namespace IPFinder
             if (deviceMask == null) return StandardMask;
             uint m;
             try { m = U.IpToUint(deviceMask); } catch { return StandardMask; }   // not an address at all
+            if (U.UintToIp(m) != deviceMask) return StandardMask;   // reject extra or oversized octets
             // A real mask is all ones then all zeros: 255.255.254.0 is fine, 255.0.255.0 isn't.
             // Allow /16 (255.255.0.0) to /30 (255.255.255.252).
             uint hostBits = ~m;
