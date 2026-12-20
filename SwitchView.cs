@@ -11,21 +11,22 @@ namespace IPFinder
 {
     partial class MainForm
     {
-        readonly FlatButton deviceTab = new FlatButton("Device", FlatButton.Kind.Primary);
-        readonly FlatButton switchTab = new FlatButton("Switch", FlatButton.Kind.Subtle);
-        readonly Panel card = new Panel { BackColor = Theme.Card, Visible = false };
-        readonly Label heading = SwitchLabel(14, Theme.W.Bold);
-        readonly Label nameLine = SwitchLabel(19, Theme.W.Bold);
-        readonly Label portLine = SwitchLabel(24, Theme.W.Bold);
-        readonly Label hint = SwitchLabel(11, Theme.W.Regular);
-        readonly FlatButton find = new FlatButton("Find switch", FlatButton.Kind.Primary);
-        readonly FlatButton blink = new FlatButton("Try blinking port", FlatButton.Kind.Secondary);
-        readonly FlatButton copy = new FlatButton("Copy switch info", FlatButton.Kind.Secondary);
-        readonly FlatButton more = new FlatButton("More details", FlatButton.Kind.Subtle);
+        readonly FlatButton deviceTab = new FlatButton("Discover devices", FlatButton.Kind.ActiveTab, "\uE721");
+        readonly FlatButton switchTab = new FlatButton("Trace switch port", FlatButton.Kind.Tab, "\uE7F4");
+        readonly Panel card = new Panel { Visible = false };
+        readonly Surface portPanel = new Surface(), announcement = new Surface(), activity = new Surface();
+        readonly Label heading = Caption(11, Theme.W.Semibold), nameLine = Caption(17, Theme.W.Bold);
+        readonly Label portLine = Caption(), hint = Caption(10.5f);
+        readonly Label announcementTitle = Caption(13, Theme.W.Semibold), activityTitle = Caption(13, Theme.W.Semibold);
+        readonly Label activityInfo = Caption(10), switchNote = Caption(9.5f);
+        readonly FlatButton find = new FlatButton("Find switch", FlatButton.Kind.Primary, "\uE72C") { Visible = false };
+        readonly FlatButton blink = new FlatButton("Try blinking port", FlatButton.Kind.Secondary, "\uE9D9");
+        readonly FlatButton copy = new FlatButton("Copy switch info", FlatButton.Kind.Secondary, "\uE8C8");
+        readonly FlatButton more = new FlatButton("More details", FlatButton.Kind.Secondary) { Chevron = true };
         readonly TextBox details = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical,
             BorderStyle = BorderStyle.None, BackColor = Theme.Card, ForeColor = Theme.Ink, Font = Theme.F(10) };
 
-        bool switchMode, expanded, searched, failed, blinking, showSteps;
+        bool switchMode, expanded, searched, failed, blinking;
         string cableId;
         SwitchInfo result;
         Task<SwitchInfo> search;
@@ -33,34 +34,28 @@ namespace IPFinder
         readonly Stopwatch elapsed = new Stopwatch();
         UdpClient senderSocket;
 
-        // The how-to steps shown before a search, like the Device tab's.
-        static readonly string[] SwitchSteps = {
-            "Unplug the device and plug the drop into your laptop.",
-            "Press Find switch. It listens for up to two minutes.",
-            "Nothing found? Press Try blinking port and watch the switch lights."
-        };
-        const string SwitchNote = "Works with managed switches that share their name (LLDP or CDP). " +
-            "It doesn't test PoE or the cable itself.";
-
-        static Label SwitchLabel(float size, Theme.W weight)
-        {
-            return new Label { Font = Theme.F(size, weight), ForeColor = Theme.Ink, AutoEllipsis = true, UseMnemonic = false };
-        }
+        const string SwitchSteps =
+            "1. Unplug the device and connect the drop to your laptop.\n\n" +
+            "2. Press Find switch. It listens for up to two minutes.\n\n" +
+            "3. Nothing found? Try blinking the port and watch the switch lights.";
 
         void SetupSwitch()
         {
-            Controls.AddRange(new Control[] { deviceTab, switchTab, card });
-            card.Controls.AddRange(new Control[] { heading, nameLine, portLine, hint, details, more, find, copy, blink });
-            card.Paint += (s,e) => DrawSwitchSteps(e.Graphics);
+            Controls.AddRange(new Control[] { deviceTab, switchTab, card, find });
+            card.Controls.AddRange(new Control[] { portPanel, announcement, activity, switchNote });
+            portPanel.Controls.AddRange(new Control[] { heading, portLine, nameLine, hint, more, copy });
+            announcement.Controls.AddRange(new Control[] { announcementTitle, details });
+            activity.Controls.AddRange(new Control[] { activityTitle, activityInfo, blink });
+            announcementTitle.Text = "Switch announcement";
+            activityTitle.Text = "Port activity light";
+            switchNote.Text = "Switch identification requires LLDP or CDP on a managed switch. IP Finder cannot test PoE or cable wiring.";
+            announcement.Paint += (s, e) => DrawAnnouncement(e.Graphics);
             deviceTab.Click += (s,e) => SelectMode(false);
             switchTab.Click += (s,e) => SelectMode(true);
             find.Click += (s,e) => FindSwitch();
             more.Click += (s,e) => { expanded = !expanded; UpdateAll(); };
             blink.Click += (s,e) => { if (blinking) StopBlink(); else StartBlink(); UpdateAll(); };
-            copy.Click += (s,e) => {
-                try { Clipboard.SetText(result.Details()); ShowToast("Switch info copied", false); }
-                catch { ShowToast("Couldn't copy switch info", true); }
-            };
+            copy.Click += (s,e) => CopyText(result?.Details(), "Switch info");
         }
 
         void SelectMode(bool useSwitch)
@@ -73,14 +68,14 @@ namespace IPFinder
             }
             StopBlink();
             switchMode = useSwitch;
-            deviceTab.Style = useSwitch ? FlatButton.Kind.Subtle : FlatButton.Kind.Primary;
-            switchTab.Style = useSwitch ? FlatButton.Kind.Primary : FlatButton.Kind.Subtle;
-            deviceTab.Invalidate();
-            switchTab.Invalidate();
-            hero.Visible = !useSwitch;
-            card.Visible = useSwitch;
+            deviceTab.Style = useSwitch ? FlatButton.Kind.Tab : FlatButton.Kind.ActiveTab;
+            switchTab.Style = useSwitch ? FlatButton.Kind.ActiveTab : FlatButton.Kind.Tab;
+            searchBox.Visible = scanStatus.Visible = results.Visible = inspector.Visible = scan.Visible = !useSwitch;
+            card.Visible = find.Visible = useSwitch;
+            toast.Visible = false;
             cableId = null;
             RefreshAdapters();
+            DoLayout();
             UpdateAll();
         }
 
@@ -159,80 +154,119 @@ namespace IPFinder
             }
 
             bool looking = search != null, found = result != null;
-            string speed = up && a.Speed > 0 && a.Speed < 1000000000000L ?
-                "  ·  " + (a.Speed / 1000000) + " Mbps" : "";
-            bar.Btn.Visible = false;
-            bar.Spinning = looking;
-            bar.Line1 = up ? "Ethernet connected" + speed : "Cable disconnected";
-            bar.DotColor = !up ? Theme.Error : searched && !found ? Theme.Unidentified : Theme.Live;
             heading.ForeColor = !up || failed ? Theme.Error : found && result.IsBridge ? Theme.Live :
                 searched ? Theme.Unidentified : Theme.Ink;
-            heading.Text = !up ? "Cable disconnected" : blinking ? "Trying to blink port" :
+            heading.Text = !up ? "Cable disconnected" :
                 looking ? (cancel.IsCancellationRequested ? "Stopping…" : "Listening for a switch…") :
-                failed ? "Couldn't listen on this adapter" : found ? (result.IsBridge ? "Switch found" : "Network neighbour found") :
+                failed ? "Couldn't listen on this adapter" :
+                found ? (result.IsBridge ? "●  Switch found via " : "Network neighbour found via ") + result.Protocol :
                 searched ? "Switch unidentified" : "Plug into the drop";
             nameLine.Text = found ? result.Name ?? result.Mac ?? result.Source : "";
-            portLine.Text = blinking ? TimeSpan.FromSeconds(Math.Max(0, 300 - (int)elapsed.Elapsed.TotalSeconds)).ToString(@"mm\:ss") :
-                found ? "Port " + (result.Port ?? "unknown") : "";
-            hint.Text = blinking ? "Look for a pulsing activity light. Other ports may flash too. Some switches won’t show it." :
-                looking ? "This can take about two minutes. Keep the cable connected." :
+            portLine.Text = found ? result.Port ?? "Port unknown" : "";
+            hint.Text = looking ? "This can take about two minutes. Keep the cable connected." :
                 failed ? "Check the selected Ethernet adapter and administrator access, then try again." :
                 found ? (result.IsBridge ? result.Model ?? result.Description ?? Vendors.Lookup(result.Mac ?? result.Source)
                     : "This device did not confirm it is a switch.") :
-                searched ? "This may be an unmanaged switch, or switch discovery may be turned off." : "";
+                searched ? "This may be an unmanaged switch, or switch discovery may be turned off." : SwitchSteps;
 
-            // Nothing to show yet (or no cable): show the steps instead of the empty name/port lines.
-            bool steps = !blinking && !looking && !failed && !found && !searched;
-            if (steps != showSteps) { showSteps = steps; card.Invalidate(); }
-            nameLine.Visible = portLine.Visible = !steps;
             find.Text = looking ? "Stop" : searched || failed ? "Scan again" : "Find switch";
-            find.Enabled = looking ? !cancel.IsCancellationRequested : up;
-            find.Visible = !blinking;
-            more.Visible = copy.Visible = found && !blinking;
+            find.Enabled = looking ? !cancel.IsCancellationRequested : up && !blinking;
+            find.Style = looking ? FlatButton.Kind.Secondary : FlatButton.Kind.Primary;
+            find.Symbol = looking ? "\uE71A" : "\uE72C";
+            nameLine.Visible = portLine.Visible = more.Visible = copy.Visible = found;
             more.Text = expanded ? "Hide details" : "More details";
-            details.Visible = found && expanded && !blinking;
-            if (details.Visible && details.Tag != result)
+            details.Visible = found && expanded;
+            announcementTitle.Text = details.Visible ? "Switch details" : "Switch announcement";
+            if (details.Tag != result)
             {
-                details.Text = result.Details();
+                details.Text = result?.Details() ?? "";
                 details.Tag = result;
+                announcement.Invalidate();
             }
-            blink.Visible = up && !looking;
+            blink.Enabled = up && !looking;
             blink.Text = blinking ? "Stop blinking" : "Try blinking port";
             blink.Style = blinking ? FlatButton.Kind.Primary : FlatButton.Kind.Secondary;
+            activityTitle.Text = blinking ? "Trying to blink port    " +
+                TimeSpan.FromSeconds(Math.Max(0, 300 - (int)elapsed.Elapsed.TotalSeconds)).ToString(@"mm\:ss") : "Port activity light";
+            activityInfo.Text = blinking ? "Watch for a repeating flash and pause. Other ports may flash too. Some switches won’t show it." :
+                "Send short bursts of traffic for up to five minutes while you watch the switch. Other ports may flash too.";
+            PlaceSwitchControls();
+        }
+
+        void ApplySwitchTheme()
+        {
+            card.BackColor = Theme.Bg;
+            portPanel.BackColor = announcement.BackColor = activity.BackColor = details.BackColor = Theme.Card;
+            nameLine.ForeColor = announcementTitle.ForeColor = activityTitle.ForeColor = details.ForeColor = Theme.Ink;
+            hint.ForeColor = switchNote.ForeColor = activityInfo.ForeColor = Theme.Muted;
+            portLine.ForeColor = Theme.Accent;
         }
 
         void PlaceSwitchControls()
         {
-            int x = Theme.S(18), w = card.Width - 2*x, bottom = card.Height - x;
-            int row = Theme.S(48), gap = Theme.S(8);
-            heading.SetBounds(x, x, w, Theme.S(32));
-            nameLine.SetBounds(x, Theme.S(54), w, Theme.S(38));
-            portLine.SetBounds(x, Theme.S(94), w, Theme.S(48));
-            blink.SetBounds(x, bottom-row, w, row);
-            int y = bottom-row-gap-row;
-            find.SetBounds(x, y, copy.Visible ? (w-gap)/2 : w, row);
-            copy.SetBounds(find.Right+gap, y, (w-gap)/2, row);
-            more.SetBounds(x, Theme.S(145), w, Theme.S(38));
-            int start = more.Visible ? more.Bottom+gap : result != null || blinking ? portLine.Bottom : nameLine.Top;
-            hint.Visible = !details.Visible && !showSteps;
-            hint.Bounds = details.Bounds = new Rectangle(x, start, w, Math.Max(0, y-gap-start));
+            bool compact = card.Height < Theme.S(400) || card.Width < Theme.S(850);
+            int gap = Theme.S(compact ? 9 : 18), x = Theme.S(compact ? 12 : 24);
+            int w = card.Width, noteH = Theme.S(compact ? 34 : 27);
+            switchNote.SetBounds(0, card.Height - noteH, w, noteH);
+            int activityH = Theme.S(compact ? 78 : 114);
+            activity.SetBounds(0, switchNote.Top - gap - activityH, w, activityH);
+            int left = (w - gap) * 56 / 100;
+            portPanel.SetBounds(0, 0, left, activity.Top - gap);
+            announcement.SetBounds(left + gap, 0, w - gap - left, portPanel.Height);
+            int row = Theme.S(compact ? 32 : 38);
+            int inner = left - 2*x;
+            int labelH = Theme.S(compact ? 23 : 31);
+            heading.SetBounds(x, x, inner, labelH);
+            copy.SetBounds(x, portPanel.Height - x - row, Theme.S(164), row);
+            more.SetBounds(copy.Right + gap, copy.Top, Theme.S(137), row);
+            if (result == null)
+            {
+                hint.SetBounds(x, heading.Bottom, inner, portPanel.Height - x - heading.Bottom);
+            }
+            else
+            {
+                int room = copy.Top - heading.Bottom;
+                int bigH = Math.Min(Theme.S(89), room * 47 / 100);
+                int nameH = Math.Min(Theme.S(43), room * 28 / 100);
+                int extra = Math.Max(0, room - bigH - nameH - Theme.S(43));
+                portLine.SetBounds(x, heading.Bottom + extra / 3, inner, bigH);
+                nameLine.SetBounds(x, portLine.Bottom, inner, nameH);
+                hint.SetBounds(x, nameLine.Bottom, inner, Math.Min(Theme.S(43), copy.Top - nameLine.Bottom));
+                // Long interface names need smaller type. The full text is also in More details.
+                float pt = compact ? 22 : 36;
+                while (pt > 11 && (Gfx.Measure(portLine.Text, Theme.F(pt, monospace: true)).Width > inner - Theme.S(10) ||
+                                    Theme.F(pt, monospace: true).Height > bigH)) pt -= 2;
+                portLine.Font = Theme.F(pt, monospace: true);
+                nameLine.Font = Theme.F(compact ? 12 : 17, Theme.W.Bold);
+            }
+            hint.Font = Theme.F(compact ? 9.5f : 10.5f);
+            announcementTitle.SetBounds(x, x, announcement.Width - 2*x, labelH);
+            details.SetBounds(x, announcementTitle.Bottom + Theme.S(6), announcementTitle.Width,
+                announcement.Height - announcementTitle.Bottom - x - Theme.S(6));
+            blink.SetBounds(w - x - Theme.S(173), (activityH - row) / 2, Theme.S(173), row);
+            activityTitle.SetBounds(x, compact ? Theme.S(5) : x, blink.Left - 2*x, labelH);
+            activityInfo.SetBounds(x, activityTitle.Bottom, activityTitle.Width, activityH - activityTitle.Bottom - Theme.S(6));
         }
 
-        // Draws the numbered steps and the capability note, the same way the Device tab does.
-        void DrawSwitchSteps(Graphics g)
+        void DrawAnnouncement(Graphics g)
         {
-            if (!showSteps) return;
-            Gfx.Hq(g);
-            int x = Theme.S(18), w = card.Width - 2*x, y = nameLine.Top;
-            float dot = Theme.S(24);
-            for (int i = 0; i < SwitchSteps.Length; i++)
+            if (details.Visible) return;
+            string[] labels = { "Protocol", "Advertised VLAN", "Management IP", result?.Mac == null && result?.Source != null ? "Source MAC" : "Chassis MAC" };
+            string[] values = { result?.Protocol, result?.Vlan, result?.Ip, result?.Mac ?? result?.Source };
+            int x = details.Left, w = details.Width;
+            int h = Math.Min(Theme.S(54), details.Height / labels.Length);
+            using (var pen = new Pen(Theme.Border))
             {
-                Gfx.FillRound(g, Theme.Subtle, new RectangleF(x, y, dot, dot), dot/2);
-                Gfx.TextCenter(g, (i+1).ToString(), Theme.F(9f, Theme.W.Bold), Theme.Ink, new Rectangle(x, y, (int)dot, (int)dot));
-                int h = Gfx.Wrap(g, SwitchSteps[i], Theme.F(10f), Theme.Muted, x + Theme.S(36), y + Theme.S(2), w - Theme.S(36));
-                y += Math.Max((int)dot, h) + Theme.S(12);
+                for (int i = 0; i < labels.Length; i++)
+                {
+                    int y = details.Top + i*h;
+                    var rect = new Rectangle(x, y, w, h);
+                    Gfx.Text(g, labels[i], Theme.F(9.5f), Theme.Muted, rect, TextFormatFlags.VerticalCenter);
+                    Gfx.Text(g, values[i] ?? "—", Theme.F(9.5f, monospace: i >= 2), Theme.Ink, rect,
+                        TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+                    g.DrawLine(pen, x, y+h, x+w, y+h);
+                }
             }
-            Gfx.Wrap(g, SwitchNote, Theme.F(9f), Theme.Muted, x, y + Theme.S(6), w);
         }
 
         // A short burst of local multicast every two seconds. Never toggle the adapter.

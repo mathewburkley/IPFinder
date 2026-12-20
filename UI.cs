@@ -1,30 +1,13 @@
-// =====================================================================================
-//  IP Finder - user interface ("Field" design: light, high-contrast, big touch targets)
-//
-//  How this file is organised:
-//    Theme        - every colour and font in one place. Change the look here first.
-//    Gfx          - small drawing helpers (rounded rectangles, text).
-//    Smooth       - base class for all custom controls (flicker-free, hover/press state).
-//    FlatButton   - the rounded buttons (Primary = black, Secondary = outlined, ...).
-//    HeroCard     - the big white card: idle steps / listening animation / found device.
-//    DeviceRow    - one line in the "Also found" list.
-//    RowList      - scrollable list of DeviceRows.
-//    BottomBar    - status bar at the bottom (scan timer, Ethernet status, Stop button).
-//    Banner       - black strip shown while the laptop's IP is temporarily changed.
-//    Toast        - short pop-up message ("Copied", "Restored", errors).
-//    MainForm     - the window itself: puts everything together and reacts to clicks.
-//    DemoScanner  - fake devices for demos/training (run IPFinder.exe --demo).
-//
-//  Everything is drawn by hand in OnPaint() methods using GDI+ (System.Drawing).
-//  Sizes are written for a 96-DPI screen and multiplied by Theme.S() so the window
-//  looks right on high-resolution laptops.
-// =====================================================================================
+// IP Finder — shared window, appearance and device scan controls.
+// DeviceGrid.cs and DeviceDetails.cs display the scanner's results.
+// SwitchView.cs holds the switch tracing controls and their operation.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
+using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -32,19 +15,45 @@ using System.Windows.Forms;
 
 namespace IPFinder
 {
-    // ------------------------------------------------------------------ colours & fonts
     static class Theme
     {
-        public static readonly Color Bg = Color.FromArgb(243, 242, 239);       // warm light grey page
-        public static readonly Color Card = Color.White;                       // cards and bars
-        public static readonly Color Subtle = Color.FromArgb(236, 235, 231);   // chips, grey buttons
-        public static readonly Color Border = Color.FromArgb(217, 215, 210);   // hairlines
-        public static readonly Color Ink = Color.FromArgb(17, 17, 17);         // main text, primary buttons
-        public static readonly Color Muted = Color.FromArgb(94, 92, 87);       // secondary text (passes contrast on white)
-        public static readonly Color Live = Color.FromArgb(31, 157, 85);       // "device is talking right now" dot
-        public static readonly Color Unidentified = Color.FromArgb(162, 89, 0);
-        public static readonly Color Error = Color.FromArgb(180, 35, 24);      // problems
-        public static readonly Color OnInkMuted = Color.FromArgb(184, 184, 190); // grey text on black
+        public static bool Dark { get; private set; } = true;
+        static Color PickColor(int light, int dark) { return Color.FromArgb(255, Color.FromArgb(Dark ? dark : light)); }
+        public static Color Bg => PickColor(0xf6f8f9, 0x12181a);
+        public static Color Card => PickColor(0xffffff, 0x1a2124);
+        public static Color Subtle => PickColor(0xeef3f5, 0x202a2e);
+        public static Color Border => PickColor(0xd2dfe2, 0x344247);
+        public static Color Ink => PickColor(0x16262c, 0xedf3f4);
+        public static Color Muted => PickColor(0x49616a, 0xa9bcc1);
+        public static Color Accent => PickColor(0x00685d, 0x7de1cd);
+        public static Color Primary => PickColor(0x00776a, 0x80dfca);
+        public static Color OnPrimary => PickColor(0xffffff, 0x082c28);
+        public static Color Selection => PickColor(0xd5f1eb, 0x203a37);
+        public static Color Live => PickColor(0x10734c, 0x80d9a8);
+        public static Color Unidentified => PickColor(0x905500, 0xffc480);
+        public static Color Error => PickColor(0xa32319, 0xff998f);
+        public static readonly Font Icon = new Font("Segoe MDL2 Assets", 10f);
+
+        static string FileName => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                                               "IPFinder", "appearance.txt");
+
+        public static void Load()
+        {
+            try { Dark = !File.Exists(FileName) || File.ReadAllText(FileName).Trim() != "Light"; }
+            catch (Exception ex) { Log.Write("Read appearance: " + ex.Message); }
+        }
+
+        public static bool Save(bool dark)
+        {
+            Dark = dark;
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(FileName));
+                File.WriteAllText(FileName, Dark ? "Dark" : "Light");
+                return true;
+            }
+            catch (Exception ex) { Log.Write("Save appearance: " + ex.Message); return false; }
+        }
 
         // DPI scaling: S(10) = 10 px on a normal screen, 15 px at 150% scaling, etc.
         public static float Scale = 1f;
@@ -74,7 +83,6 @@ namespace IPFinder
             return f;
         }
 
-        public static Color A(Color c, int alpha) { return Color.FromArgb(Math.Max(0, Math.Min(255, alpha)), c); }
     }
 
     // ------------------------------------------------------------------ drawing helpers
@@ -125,607 +133,88 @@ namespace IPFinder
         public static void StrokeRound(Graphics g, Color c, RectangleF r, float rad, float w = 1) { using (var p = Round(r, rad)) using (var pen = new Pen(c, w)) g.DrawPath(pen, p); }
         public static void Dot(Graphics g, Color c, float cx, float cy, float d) { using (var b = new SolidBrush(c)) g.FillEllipse(b, cx - d / 2, cy - d / 2, d, d); }
 
-        // The little "spinner": a grey ring with a black arc that rotates with `phase`.
-        public static void Spinner(Graphics g, float cx, float cy, float r, float phase, float width)
-        {
-            using (var p = new Pen(Theme.Border, width)) g.DrawEllipse(p, cx - r, cy - r, r * 2, r * 2);
-            using (var p = new Pen(Theme.Ink, width * 1.25f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-                g.DrawArc(p, cx - r, cy - r, r * 2, r * 2, (phase * 300f) % 360f - 90, 90);
-        }
     }
 
-    // ------------------------------------------------------------------ base control
-    class Smooth : Control
+    // Use the Windows button's keyboard, focus and click behaviour with our own colours.
+    class FlatButton : Button
     {
-        protected bool hover, pressed;
-        public Smooth()
+        public enum Kind { Primary, Secondary, Subtle, Tab, ActiveTab }
+        Kind style;
+        public Kind Style { get => style; set { if (style != value) { style = value; Invalidate(); } } }
+        public float FontPt = 9.5f;
+        public string Symbol;
+        public bool Chevron;
+
+        public FlatButton(string text, Kind kind, string symbol = null)
         {
-            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
-                     ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
-            BackColor = Theme.Bg;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            FlatStyle = FlatStyle.Flat;
+            UseVisualStyleBackColor = false;
+            UseMnemonic = false;
+            Text = text;
+            Style = kind;
+            Symbol = symbol;
+            Cursor = Cursors.Hand;
         }
-        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
-        protected override void OnMouseLeave(EventArgs e) { hover = false; pressed = false; Invalidate(); base.OnMouseLeave(e); }
-        protected override void OnMouseDown(MouseEventArgs e) { if (e.Button == MouseButtons.Left) { pressed = true; Invalidate(); } base.OnMouseDown(e); }
-        protected override void OnMouseUp(MouseEventArgs e) { pressed = false; Invalidate(); base.OnMouseUp(e); }
-    }
-
-    // ------------------------------------------------------------------ buttons
-    class FlatButton : Smooth
-    {
-        public enum Kind { Primary, Secondary, Subtle, Inverse }
-        public Kind Style;
-        public string Arrow;          // optional trailing glyph, e.g. "→"
-        public float FontPt = 11f;
-
-        public FlatButton(string text, Kind style) { Text = text; Style = style; Cursor = Cursors.Hand; }
-        protected override void OnTextChanged(EventArgs e) { Invalidate(); base.OnTextChanged(e); }
-        protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            var g = e.Graphics; Gfx.Hq(g); g.Clear(BackColor);
+            var g = e.Graphics;
+            Gfx.Hq(g);
+            g.Clear(Parent.BackColor);
+            bool hover = Enabled && ClientRectangle.Contains(PointToClient(MousePosition));
+            bool tab = Style == Kind.Tab || Style == Kind.ActiveTab;
+            bool primary = Style == Kind.Primary && Enabled;
+            Color fg = primary ? Theme.OnPrimary : !Enabled || Style == Kind.Tab ? Theme.Muted :
+                       Style == Kind.ActiveTab ? Theme.Accent : Theme.Ink;
             var r = new RectangleF(1, 1, Width - 2, Height - 2);
-            float rad = Theme.S(11);
-            Color bg, fg;
-            switch (Style)
+            if (Style == Kind.Primary || Style == Kind.Secondary || hover)
             {
-                case Kind.Primary:
-                    bg = !Enabled ? Color.FromArgb(90, 90, 90) : pressed ? Color.Black : hover ? Color.FromArgb(48, 48, 48) : Theme.Ink;
-                    fg = Color.White;
-                    Gfx.FillRound(g, bg, r, rad);
-                    break;
-                case Kind.Secondary:
-                    bg = pressed ? Theme.Subtle : hover ? Color.FromArgb(248, 247, 244) : Color.White;
-                    fg = Enabled ? Theme.Ink : Theme.Muted;
-                    Gfx.FillRound(g, bg, r, rad);
-                    Gfx.StrokeRound(g, Theme.Ink, new RectangleF(1.5f, 1.5f, Width - 3, Height - 3), rad, Math.Max(1.5f, Theme.Scale * 1.5f));
-                    break;
-                case Kind.Inverse:
-                    bg = hover ? Color.FromArgb(40, 40, 40) : Theme.Ink;
-                    fg = Color.White;
-                    Gfx.FillRound(g, bg, r, rad);
-                    Gfx.StrokeRound(g, Color.FromArgb(120, 120, 120), r, rad);
-                    break;
-                default: // Subtle
-                    bg = pressed ? Color.FromArgb(222, 221, 216) : hover ? Color.FromArgb(229, 228, 224) : Theme.Subtle;
-                    fg = Theme.Ink;
-                    Gfx.FillRound(g, bg, r, rad);
-                    break;
+                var bg = primary ? (hover ? Theme.Accent : Theme.Primary) : hover || !Enabled ? Theme.Subtle : Theme.Card;
+                Gfx.FillRound(g, bg, r, Theme.S(6));
+                if (!primary && !tab) Gfx.StrokeRound(g, hover ? Theme.Muted : Theme.Border, r, Theme.S(6));
             }
+            if (Style == Kind.ActiveTab)
+                using (var b = new SolidBrush(Theme.Accent)) g.FillRectangle(b, 0, Height - Theme.S(2), Width, Theme.S(2));
             var f = Theme.F(FontPt, Theme.W.Semibold);
-            if (string.IsNullOrEmpty(Arrow)) { Gfx.TextCenter(g, Text, f, fg, ClientRectangle); return; }
-            // text + arrow, centred together
-            var ts = Gfx.Measure(Text, f); var asz = Gfx.Measure(Arrow, f);
-            int gap = Theme.S(10), total = ts.Width + gap + asz.Width, x = (Width - total) / 2;
-            Gfx.Text(g, Text, f, fg, new Rectangle(x, 0, ts.Width + 1, Height), TextFormatFlags.VerticalCenter);
-            Gfx.Text(g, Arrow, f, Theme.OnInkMuted, new Rectangle(x + ts.Width + gap, 0, asz.Width + 1, Height), TextFormatFlags.VerticalCenter);
+            int gap = Theme.S(22), lead = Symbol == null ? 0 : gap, tail = Chevron ? gap : 0;
+            int w = Math.Min(Width - Theme.S(12), Gfx.Measure(Text, f).Width + lead + tail);
+            int x = (Width - w) / 2;
+            if (Symbol != null) Gfx.TextCenter(g, Symbol, Theme.Icon, fg, new Rectangle(x, 0, lead, Height));
+            if (Chevron) Gfx.TextCenter(g, "\uE70D", Theme.Icon, fg, new Rectangle(x + w - tail, 0, tail, Height));
+            Gfx.TextCenter(g, Text, f, fg, new Rectangle(x + lead, 0, Math.Max(1, w - lead - tail), Height));
+            if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(g, Rectangle.Inflate(ClientRectangle, -4, -4), fg, Parent.BackColor);
         }
     }
 
-    class IconButton : Smooth
+    class Surface : Panel
     {
-        public enum Kind { Close, Min, More }
-        readonly Kind kind;
-        public IconButton(Kind k) { kind = k; Cursor = Cursors.Hand; }
+        public Surface() { DoubleBuffered = ResizeRedraw = true; }
         protected override void OnPaint(PaintEventArgs e)
         {
-            var g = e.Graphics; Gfx.Hq(g); g.Clear(BackColor);
-            if (hover) Gfx.FillRound(g, kind == Kind.Close ? Color.FromArgb(196, 43, 28) : Theme.Subtle, new RectangleF(0, 0, Width, Height), Theme.S(8));
-            var c = hover && kind == Kind.Close ? Color.White : Theme.Muted;
-            float cx = Width / 2f, cy = Height / 2f, s = Theme.S(5);
-            using (var p = new Pen(c, Math.Max(1.3f, Theme.Scale * 1.4f)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-            {
-                if (kind == Kind.Close) { g.DrawLine(p, cx - s, cy - s, cx + s, cy + s); g.DrawLine(p, cx + s, cy - s, cx - s, cy + s); }
-                else if (kind == Kind.Min) g.DrawLine(p, cx - s, cy, cx + s, cy);
-                else for (int i = -1; i <= 1; i++) Gfx.Dot(g, c, cx + i * Theme.S(5), cy, Theme.S(3.2f));
-            }
+            var g = e.Graphics;
+            Gfx.Hq(g);
+            g.Clear(Theme.Bg);
+            var box = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
+            Gfx.FillRound(g, Theme.Card, box, Theme.S(8));
+            Gfx.StrokeRound(g, Theme.Border, box, Theme.S(8));
+            base.OnPaint(e);
         }
     }
 
-    // ------------------------------------------------------------------ chip helper
-    class Chip
+    class MenuRenderer : ToolStripProfessionalRenderer
     {
-        public string Text; public Color Bg = Theme.Subtle, Fg = Theme.Ink; public Rectangle R;
-        public static int Layout(List<Chip> chips, int x0, int y0, int maxW, Font f)
+        public MenuRenderer() : base(new MenuColors()) { }
+
+        public static ContextMenuStrip CreateMenu()
         {
-            int x = x0, y = y0, h = Theme.S(28), gap = Theme.S(6);
-            foreach (var c in chips)
-            {
-                int w = Math.Min(Gfx.Measure(c.Text, f).Width + Theme.S(22), maxW);
-                if (x + w > x0 + maxW && x > x0) { x = x0; y += h + gap; }
-                c.R = new Rectangle(x, y, w, h);
-                x += w + gap;
-            }
-            return chips.Count == 0 ? 0 : y + h - y0;
-        }
-        public static void Paint(Graphics g, List<Chip> chips, Font f)
-        {
-            foreach (var c in chips) { Gfx.FillRound(g, c.Bg, c.R, c.R.Height / 2f); Gfx.TextCenter(g, c.Text, f, c.Fg, c.R); }
-        }
-    }
-
-    // ------------------------------------------------------------------ the big card
-    class HeroCard : Smooth
-    {
-        public enum Mode { Idle, Listening, Device, NoResults }
-        public Mode State = Mode.Idle;
-        public Device Dev;                   // the device shown in Device mode
-        public float Phase;                  // animation clock (seconds)
-        public string Elapsed = "0:00";
-        public string Tip = "", Warning;
-        public bool ConnectedToThis;
-
-        public readonly FlatButton MainBtn = new FlatButton("Find device", FlatButton.Kind.Primary) { FontPt = 12f };
-        public readonly FlatButton SecondBtn = new FlatButton("Copy IP address", FlatButton.Kind.Secondary);
-
-        List<Chip> chips = new List<Chip>();
-        int pad;
-
-        // Default-login panel state (computed in Measure, drawn in OnPaint).
-        public Cred Cred;
-        public event Action<string, string> CopyRequested;    // (text, label) -> MainForm copies it + shows a toast
-        readonly FlatButton credUserBtn = new FlatButton("Copy", FlatButton.Kind.Secondary) { FontPt = 8.5f };
-        readonly FlatButton credPassBtn = new FlatButton("Copy", FlatButton.Kind.Secondary) { FontPt = 8.5f };
-        Rectangle credRect;
-        int credInnerPad, credLabelY, credUserRowY, credPassRowY, credNoteY = -1, dhcpHelpY = -1;
-        bool credAnyRow, credHasUser, credHasPass;
-        string credUserText, credPassText;
-
-        public HeroCard()
-        {
-            Controls.Add(MainBtn); Controls.Add(SecondBtn);
-            Controls.Add(credUserBtn); Controls.Add(credPassBtn);
-            MainBtn.BackColor = SecondBtn.BackColor = Theme.Card;
-            credUserBtn.BackColor = credPassBtn.BackColor = Theme.Subtle;    // match the grey panel they sit on
-            credUserBtn.Click += (s, e) => { if (Cred != null && CopyRequested != null) CopyRequested(Cred.User, "Username"); };
-            credPassBtn.Click += (s, e) => { if (Cred != null && CopyRequested != null) CopyRequested(Cred.Pass, "Password"); };
+            var menu = new ContextMenuStrip { Renderer = new MenuRenderer(), ShowImageMargin = false, Font = Theme.F(10) };
+            menu.Closed += (s, e) => menu.Dispose();
+            return menu;
         }
 
-        static readonly string[] IdleSteps = {
-            "Plug your laptop straight into the camera, panel or controller. PoE devices need an injector.",
-            "Press Find device. You don't need to change any network settings.",
-            "Nothing after 20 seconds? Power-cycle the device or replug its cable."
-        };
-
-        // Works out where everything goes for this width and returns the card's height.
-        public int Measure(int width)
-        {
-            pad = Theme.S(20);
-            int inner = width - pad * 2;
-            int y = pad;
-            MainBtn.Arrow = null;
-            SecondBtn.Visible = false; MainBtn.Visible = true;
-            credUserBtn.Visible = credPassBtn.Visible = false;
-            credRect = Rectangle.Empty; dhcpHelpY = -1;
-
-            if (State == Mode.Idle)
-            {
-                y += Gfx.Measure("A", Theme.F(15f, Theme.W.Bold)).Height + Theme.S(14);
-                foreach (var s in IdleSteps) y += Math.Max(Theme.S(24), Gfx.WrapHeight(s, Theme.F(10f), inner - Theme.S(36))) + Theme.S(12);
-                y += Theme.S(6);
-                MainBtn.Text = "Find device";
-                MainBtn.Bounds = new Rectangle(pad, y, inner, Theme.S(56));
-                return y + Theme.S(56) + pad;
-            }
-            if (State == Mode.Listening)
-            {
-                MainBtn.Visible = false;
-                y += Theme.S(150);
-                y += Gfx.Measure("A", Theme.F(14f, Theme.W.Bold)).Height + Theme.S(8);
-                y += Gfx.WrapHeight(Warning ?? Tip, Theme.F(10f), inner) + pad + Theme.S(4);
-                return y;
-            }
-            if (State == Mode.NoResults)
-            {
-                y += Gfx.Measure("A", Theme.F(15f, Theme.W.Bold)).Height + Theme.S(10);
-                y += Gfx.WrapHeight(NoResultsText, Theme.F(10f), inner) + Theme.S(18);
-                MainBtn.Text = "Scan again";
-                MainBtn.Bounds = new Rectangle(pad, y, inner, Theme.S(56));
-                return y + Theme.S(56) + pad;
-            }
-
-            // ---- Device mode
-            var d = Dev; var ip = d.PrimaryIp;
-            y += Theme.S(18);                                                   // "DEVICE FOUND" label
-            y += Theme.S(8) + Gfx.Measure("0", ip != null ? Theme.F(34f, Theme.W.Bold) : Theme.F(24f, Theme.W.Bold)).Height;
-            y += Theme.S(8) + Gfx.Measure("A", Theme.F(11f, Theme.W.Semibold)).Height;
-            if (d.Mac != null) y += Theme.S(2) + Gfx.Measure("A", Theme.F(9f, Theme.W.Regular, true)).Height;
-
-            chips.Clear();
-            if (d.Dhcp) chips.Add(new Chip { Text = ip == null ? "Set to DHCP · waiting for an address" : "Set to DHCP" });
-            if (d.Mask != null) chips.Add(new Chip { Text = "Mask " + d.Mask });
-            if (d.Gateway != null) chips.Add(new Chip { Text = "Gateway " + d.Gateway });
-            else if (d.Looking.Count > 0)
-                chips.Add(new Chip { Text = "Looking for " + d.Looking.OrderByDescending(k => k.Value).First().Key });
-            if (ip != null && U.IsLinkLocal(ip)) chips.Add(new Chip { Text = "Auto (link-local) address" });
-            else if (ip != null && !d.Dhcp && (d.Methods.Contains("announce") || d.Methods.Contains("arp"))) chips.Add(new Chip { Text = "Likely static IP" });
-            foreach (var o in d.OtherIps.Take(2)) chips.Add(new Chip { Text = "Also " + o, Fg = Theme.Muted });
-            if (chips.Count > 0) y += Theme.S(14);
-            y += Chip.Layout(chips, pad, y, inner, Theme.F(9f));
-
-            // default-login panel for the detected manufacturer
-            var cr = Cred;
-            if (cr != null)
-            {
-                y += Theme.S(14);
-                credInnerPad = Theme.S(14);
-                credHasUser = !Creds.None(cr.User);
-                credHasPass = !Creds.None(cr.Pass) && !cr.Pass.StartsWith("(");
-                credAnyRow = credHasUser || credHasPass;
-                credUserText = credHasUser ? cr.User : null;
-                credPassText = credHasPass ? cr.Pass : (cr.Pass != null && cr.Pass.StartsWith("(") ? cr.Pass.Trim('(', ')') : null);
-                int top = y, cy = y + Theme.S(12);
-                credLabelY = cy;
-                cy += Gfx.Measure("A", Theme.F(8.5f, Theme.W.Regular, true)).Height + Theme.S(8);
-                if (credAnyRow)
-                {
-                    credUserRowY = cy; cy += Theme.S(28) + Theme.S(6);
-                    credPassRowY = cy; cy += Theme.S(28) + Theme.S(2);
-                }
-                credNoteY = -1;
-                if (!string.IsNullOrEmpty(cr.Note)) { cy += Theme.S(6); credNoteY = cy; cy += Gfx.WrapHeight(cr.Note, Theme.F(8.5f), inner - credInnerPad * 2); }
-                cy += Theme.S(12);
-                credRect = new Rectangle(pad, top, inner, cy - top);
-                int cbw = Theme.S(62), cbh = Theme.S(28), cbx = credRect.Right - credInnerPad - cbw;
-                if (credHasUser) { credUserBtn.Visible = true; credUserBtn.Bounds = new Rectangle(cbx, credUserRowY, cbw, cbh); }
-                if (credHasPass) { credPassBtn.Visible = true; credPassBtn.Bounds = new Rectangle(cbx, credPassRowY, cbw, cbh); }
-                y = credRect.Bottom;
-            }
-
-            if (ip != null)
-            {
-                y += Theme.S(18);
-                MainBtn.Text = ConnectedToThis ? "Open web page again" : "Connect & open web page";
-                if (MainBtn.Enabled) MainBtn.Arrow = "→";
-                MainBtn.Bounds = new Rectangle(pad, y, inner, Theme.S(56));
-                y += Theme.S(56) + Theme.S(8);
-                SecondBtn.Visible = true;
-                SecondBtn.Bounds = new Rectangle(pad, y, inner, Theme.S(48));
-                y += Theme.S(48);
-            }
-            else
-            {
-                MainBtn.Visible = false;
-                dhcpHelpY = y + Theme.S(14);
-                y = dhcpHelpY + Gfx.WrapHeight(DhcpHelp, Theme.F(9.5f), inner);
-            }
-            return y + pad;
-        }
-
-        const string NoResultsText = "Check the cable and PoE power. Then scan again and power-cycle the device while it's scanning. Most devices announce their address when they start up.";
-        const string DhcpHelp = "This device is waiting for a DHCP server to give it an address. Connect it to a network with DHCP, or use the manufacturer's tool to give it a static IP.";
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            var g = e.Graphics; Gfx.Hq(g); g.Clear(BackColor);
-            var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-            Gfx.FillRound(g, Theme.Card, r, Theme.S(16));
-            Gfx.StrokeRound(g, Theme.Border, r, Theme.S(16));
-            int inner = Width - pad * 2, y = pad;
-
-            if (State == Mode.Idle)
-            {
-                var tf = Theme.F(15f, Theme.W.Bold);
-                Gfx.Text(g, "Plug into the device", tf, Theme.Ink, new Rectangle(pad, y, inner, Theme.S(30)));
-                y += Gfx.Measure("A", tf).Height + Theme.S(14);
-                for (int i = 0; i < IdleSteps.Length; i++)
-                {
-                    float dd = Theme.S(24);
-                    Gfx.FillRound(g, Theme.Subtle, new RectangleF(pad, y, dd, dd), dd / 2);
-                    Gfx.TextCenter(g, (i + 1).ToString(), Theme.F(9f, Theme.W.Bold), Theme.Ink, new Rectangle(pad, y, (int)dd, (int)dd));
-                    int h = Gfx.Wrap(g, IdleSteps[i], Theme.F(10f), Theme.Muted, pad + Theme.S(36), y + Theme.S(2), inner - Theme.S(36));
-                    y += Math.Max((int)dd, h) + Theme.S(12);
-                }
-                return;
-            }
-
-            if (State == Mode.Listening)
-            {
-                // Minimal radar: grey rings, a rotating black sweep line and a pulsing centre.
-                float cx = Width / 2f, cy = y + Theme.S(70), R = Theme.S(62);
-                for (int k = 0; k < 2; k++)
-                {
-                    float ph = (Phase / 2.2f + k / 2f) % 1f, rr = R * (0.35f + 0.65f * ph);
-                    using (var p = new Pen(Theme.A(Theme.Ink, (int)(70 * (1 - ph))), Theme.S(1.5f))) g.DrawEllipse(p, cx - rr, cy - rr, rr * 2, rr * 2);
-                }
-                using (var p = new Pen(Theme.Border, Theme.S(1.5f))) g.DrawEllipse(p, cx - R, cy - R, R * 2, R * 2);
-                double a = (Phase * 2.2) % (Math.PI * 2);
-                using (var p = new Pen(Theme.Ink, Theme.S(2)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-                    g.DrawLine(p, cx, cy, cx + (float)Math.Cos(a) * R, cy + (float)Math.Sin(a) * R);
-                Gfx.Dot(g, Theme.Ink, cx, cy, Theme.S(8));
-                y += Theme.S(150);
-                var tf = Theme.F(14f, Theme.W.Bold);
-                Gfx.TextCenter(g, "Listening for the device…  " + Elapsed, tf, Theme.Ink, new Rectangle(pad, y, inner, Gfx.Measure("A", tf).Height));
-                y += Gfx.Measure("A", tf).Height + Theme.S(8);
-                var msg = Warning ?? Tip;
-                var fl = TextFormatFlags.WordBreak | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
-                TextRenderer.DrawText(g, msg, Theme.F(10f), new Rectangle(pad, y, inner, Height - y), Warning != null ? Theme.Error : Theme.Muted, fl);
-                return;
-            }
-
-            if (State == Mode.NoResults)
-            {
-                var tf = Theme.F(15f, Theme.W.Bold);
-                Gfx.Text(g, "No devices found", tf, Theme.Ink, new Rectangle(pad, y, inner, Theme.S(30)));
-                y += Gfx.Measure("A", tf).Height + Theme.S(10);
-                Gfx.Wrap(g, NoResultsText, Theme.F(10f), Theme.Muted, pad, y, inner);
-                return;
-            }
-
-            // ---- Device mode
-            var d = Dev; if (d == null) return;
-            var ip = d.PrimaryIp;
-            bool live = (DateTime.Now - d.Last).TotalSeconds < 20;
-            var lf = Theme.F(8.5f, Theme.W.Regular, true);
-            Gfx.Dot(g, live ? Theme.Live : Theme.Border, pad + Theme.S(4), y + Theme.S(8), Theme.S(8));
-            Gfx.Text(g, live ? "DEVICE FOUND · LIVE" : "DEVICE FOUND · LAST SEEN " + U.Ago(d.Last).ToUpperInvariant(), lf, Theme.Muted, new Rectangle(pad + Theme.S(16), y, inner, Theme.S(18)), TextFormatFlags.VerticalCenter);
-            y += Theme.S(18) + Theme.S(8);
-
-            var ipf = ip != null ? Theme.F(34f, Theme.W.Bold) : Theme.F(24f, Theme.W.Bold);
-            int ih = Gfx.Measure("0", ipf).Height;
-            Gfx.Text(g, ip ?? "No IP address", ipf, Theme.Ink, new Rectangle(pad - Theme.S(2), y, inner + Theme.S(4), ih), TextFormatFlags.EndEllipsis);
-            y += ih + Theme.S(8);
-
-            var vf = Theme.F(11f, Theme.W.Semibold);
-            string vendor = string.IsNullOrEmpty(d.Vendor) ? (d.Mac == null ? "Answered discovery" : "Unknown maker") : d.Vendor;
-            var vs = Gfx.Measure(vendor, vf);
-            int vh = vs.Height;
-            Gfx.Text(g, vendor, vf, Theme.Ink, new Rectangle(pad, y, Math.Min(vs.Width + 1, inner), vh), TextFormatFlags.EndEllipsis);
-            if (d.BestNames.Count > 0 && vs.Width + Theme.S(20) < inner)
-                Gfx.Text(g, string.Join("  ·  ", d.BestNames.Take(2)), Theme.F(11f), Theme.Muted, new Rectangle(pad + vs.Width + Theme.S(8), y, inner - vs.Width - Theme.S(8), vh), TextFormatFlags.EndEllipsis);
-            y += vh;
-            if (d.Mac != null)
-            {
-                var mf = Theme.F(9f, Theme.W.Regular, true);
-                y += Theme.S(2);
-                Gfx.Text(g, d.Mac, mf, Theme.Muted, new Rectangle(pad, y, inner, Gfx.Measure("A", mf).Height));
-            }
-            Chip.Paint(g, chips, Theme.F(9f));
-            if (!credRect.IsEmpty && Cred != null) DrawCreds(g, Cred);
-            if (ip == null && dhcpHelpY >= 0)
-                Gfx.Wrap(g, DhcpHelp, Theme.F(9.5f), Theme.Muted, pad, dhcpHelpY, inner);
-        }
-
-        void DrawCreds(Graphics g, Cred cr)
-        {
-            Gfx.FillRound(g, Theme.Subtle, credRect, Theme.S(12));
-            int x = credRect.X + credInnerPad;
-            Gfx.Text(g, "DEFAULT LOGIN", Theme.F(8.5f, Theme.W.Regular, true), Theme.Muted, new Rectangle(x, credLabelY, credRect.Width, Theme.S(16)));
-            if (credAnyRow)
-            {
-                int userRight = credRect.Right - credInnerPad - (credHasUser ? Theme.S(62) + Theme.S(10) : 0);
-                int passRight = credRect.Right - credInnerPad - (credHasPass ? Theme.S(62) + Theme.S(10) : 0);
-                DrawCredRow(g, "User", credUserText, true, credUserRowY, x, userRight);
-                DrawCredRow(g, "Pass", credPassText, credHasPass, credPassRowY, x, passRight);
-            }
-            if (credNoteY >= 0)
-                Gfx.Wrap(g, cr.Note, Theme.F(8.5f), Theme.Muted, x, credNoteY, credRect.Width - credInnerPad * 2);
-        }
-
-        // One "User"/"Pass" line. `real` = a genuine value in mono ink; otherwise a muted note.
-        void DrawCredRow(Graphics g, string label, string value, bool real, int rowY, int x, int valueRight)
-        {
-            var vc = TextFormatFlags.VerticalCenter;
-            Gfx.Text(g, label, Theme.F(9.5f), Theme.Muted, new Rectangle(x, rowY, Theme.S(46), Theme.S(28)), vc);
-            int vx = x + Theme.S(50);
-            var font = real ? Theme.F(11.5f, Theme.W.Semibold, true) : Theme.F(10f);
-            Gfx.Text(g, value ?? "-", font, real ? Theme.Ink : Theme.Muted, new Rectangle(vx, rowY, Math.Max(0, valueRight - vx), Theme.S(28)), vc | TextFormatFlags.EndEllipsis);
-        }
-    }
-
-    // ------------------------------------------------------------------ "Also found" rows
-    class DeviceRow : Smooth
-    {
-        public Device Dev;
-        public DeviceRow() { Cursor = Cursors.Hand; }
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            var g = e.Graphics; Gfx.Hq(g); g.Clear(BackColor);
-            var d = Dev; if (d == null) return;
-            var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-            Gfx.FillRound(g, hover ? Color.FromArgb(250, 250, 248) : Theme.Card, r, Theme.S(12));
-            Gfx.StrokeRound(g, hover ? Color.FromArgb(190, 188, 182) : Theme.Border, r, Theme.S(12));
-
-            int pad = Theme.S(16);
-            var ip = d.PrimaryIp;
-            bool live = (DateTime.Now - d.Last).TotalSeconds < 20;
-            string tag = d.Dhcp ? "DHCP" : null;
-            var tagF = Theme.F(9f, Theme.W.Semibold);
-            int tagW = tag != null ? Gfx.Measure(tag, tagF).Width + Theme.S(20) : 0;
-            int right = Width - pad - Theme.S(14) - (tag != null ? tagW + Theme.S(10) : 0);
-
-            var tf = Theme.F(12f, Theme.W.Bold);
-            int th = Gfx.Measure("A", tf).Height;
-            var sf = Theme.F(9.5f);
-            int sh = Gfx.Measure("A", sf).Height;
-            int top = (Height - th - sh - Theme.S(2)) / 2;
-            Gfx.Dot(g, live ? Theme.Live : Theme.Border, pad + Theme.S(3), top + th / 2f, Theme.S(7));
-            int x = pad + Theme.S(16);
-            Gfx.Text(g, ip ?? "No IP address", tf, Theme.Ink, new Rectangle(x, top, right - x, th), TextFormatFlags.EndEllipsis);
-            var parts = new List<string>();
-            parts.Add(string.IsNullOrEmpty(d.Vendor) ? (d.Mac ?? "") : d.Vendor);
-            if (d.BestNames.Count > 0) parts.Add(d.BestNames[0]);
-            Gfx.Text(g, string.Join(" · ", parts.Where(p => p != "")), sf, Theme.Muted, new Rectangle(x, top + th + Theme.S(2), right - x, sh), TextFormatFlags.EndEllipsis);
-
-            if (tag != null)
-            {
-                var tr = new Rectangle(Width - pad - Theme.S(14) - tagW - Theme.S(10), (Height - Theme.S(26)) / 2, tagW, Theme.S(26));
-                Gfx.FillRound(g, Theme.Subtle, tr, tr.Height / 2f);
-                Gfx.TextCenter(g, tag, tagF, Theme.Ink, tr);
-            }
-            // chevron
-            float vx = Width - pad - Theme.S(4), cy = Height / 2f, s = Theme.S(4);
-            using (var p = new Pen(Theme.Muted, Math.Max(1.4f, Theme.Scale * 1.5f)) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
-                g.DrawLines(p, new[] { new PointF(vx - s, cy - s), new PointF(vx, cy), new PointF(vx - s, cy + s) });
-        }
-    }
-
-    class RowList : Panel
-    {
-        public readonly Dictionary<string, DeviceRow> Rows = new Dictionary<string, DeviceRow>();
-        List<string> order = new List<string>();
-        int scrollY, contentH;
-        public event Action<Device> RowClicked;
-
-        public RowList()
-        {
-            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            BackColor = Theme.Bg;
-        }
-
-        public void Sync(List<Device> devs)
-        {
-            SuspendLayout();
-            var keys = new HashSet<string>(devs.Select(d => d.Key));
-            foreach (var k in Rows.Keys.Where(k => !keys.Contains(k)).ToList()) { Controls.Remove(Rows[k]); Rows[k].Dispose(); Rows.Remove(k); }
-            foreach (var d in devs)
-            {
-                DeviceRow row;
-                if (!Rows.TryGetValue(d.Key, out row))
-                {
-                    row = new DeviceRow();
-                    row.Click += (s, e) => { if (RowClicked != null) RowClicked(((DeviceRow)s).Dev); };
-                    row.MouseWheel += (s, e) => ScrollBy(-e.Delta * Theme.S(60) / 120);
-                    row.MouseEnter += (s, e) => { try { Focus(); } catch { } };
-                    Rows[d.Key] = row; Controls.Add(row);
-                }
-                row.Dev = d;
-                row.Invalidate();
-            }
-            order = devs.Select(d => d.Key).ToList();
-            Relayout();
-            ResumeLayout();
-            Invalidate();
-        }
-
-        public void RefreshRows() { foreach (var r in Rows.Values) r.Invalidate(); }
-
-        void ScrollBy(int delta)
-        {
-            int max = Math.Max(0, contentH - ClientSize.Height);
-            int ny = Math.Max(0, Math.Min(max, scrollY + delta));
-            if (ny != scrollY) { scrollY = ny; Relayout(); Invalidate(); }
-        }
-        protected override void OnMouseWheel(MouseEventArgs e) { ScrollBy(-e.Delta * Theme.S(60) / 120); }
-        protected override void OnResize(EventArgs e) { base.OnResize(e); Relayout(); }
-
-        public void Relayout()
-        {
-            int h = Theme.S(68), gap = Theme.S(8);
-            contentH = order.Count * h + Math.Max(0, order.Count - 1) * gap;
-            int w = ClientSize.Width - (contentH > ClientSize.Height ? Theme.S(10) : 0);
-            scrollY = Math.Max(0, Math.Min(scrollY, Math.Max(0, contentH - ClientSize.Height)));
-            for (int i = 0; i < order.Count; i++) Rows[order[i]].Bounds = new Rectangle(0, i * (h + gap) - scrollY, w, h);
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            var g = e.Graphics; Gfx.Hq(g); g.Clear(BackColor);
-            if (contentH > ClientSize.Height && contentH > 0)
-            {
-                int h = ClientSize.Height, th = Math.Max(Theme.S(40), h * h / contentH);
-                int ty = (int)((h - th) * (scrollY / (float)Math.Max(1, contentH - h)));
-                Gfx.FillRound(g, Color.FromArgb(190, 188, 182), new RectangleF(ClientSize.Width - Theme.S(5), ty, Theme.S(4), th), Theme.S(2));
-            }
-        }
-    }
-
-    // ------------------------------------------------------------------ bottom status bar
-    class BottomBar : Smooth
-    {
-        public string Line1 = "", Line2 = "";
-        public bool Spinning, LineTwoClickable, LineTwoError;
-        public Color DotColor = Theme.Border;
-        public float Phase;
-        public readonly FlatButton Btn = new FlatButton("Stop", FlatButton.Kind.Subtle) { FontPt = 10.5f };
-        public event Action LineTwoClicked;
-        Rectangle line2Rect;
-
-        public BottomBar() { BackColor = Theme.Card; Btn.BackColor = Theme.Card; Controls.Add(Btn); }
-
-        protected override void OnResize(EventArgs e)
-        {
-            base.OnResize(e);
-            int bw = Theme.S(108), bh = Theme.S(44);
-            Btn.Bounds = new Rectangle(Width - Theme.S(20) - bw, (Height - bh) / 2, bw, bh);
-        }
-
-        protected override void OnMouseMove(MouseEventArgs e)
-        {
-            Cursor = LineTwoClickable && line2Rect.Contains(e.Location) ? Cursors.Hand : Cursors.Default;
-            base.OnMouseMove(e);
-        }
-        protected override void OnMouseClick(MouseEventArgs e)
-        {
-            if (LineTwoClickable && line2Rect.Contains(e.Location) && LineTwoClicked != null) LineTwoClicked();
-            base.OnMouseClick(e);
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            var g = e.Graphics; Gfx.Hq(g); g.Clear(Theme.Card);
-            using (var p = new Pen(Theme.Border)) g.DrawLine(p, 0, 0, Width, 0);
-            float cx = Theme.S(20) + Theme.S(14), cy = Height / 2f;
-            if (Spinning) Gfx.Spinner(g, cx, cy, Theme.S(12), Phase, Math.Max(1.6f, Theme.Scale * 2f));
-            else
-            {
-                using (var p = new Pen(Theme.Border, Math.Max(1.6f, Theme.Scale * 2f))) g.DrawEllipse(p, cx - Theme.S(12), cy - Theme.S(12), Theme.S(24), Theme.S(24));
-                Gfx.Dot(g, DotColor, cx, cy, Theme.S(9));
-            }
-            int x = Theme.S(20) + Theme.S(40), w = (Btn.Visible ? Btn.Left - Theme.S(12) : Width - Theme.S(20)) - x;
-            var f1 = Theme.F(10.5f, Theme.W.Semibold); var f2 = Theme.F(9f);
-            int h1 = Gfx.Measure("A", f1).Height, h2 = Gfx.Measure("A", f2).Height;
-            int top = (Height - h1 - h2 - Theme.S(2)) / 2;
-            Gfx.Text(g, Line1, f1, Theme.Ink, new Rectangle(x, top, w, h1), TextFormatFlags.EndEllipsis);
-            string l2 = Line2 + (LineTwoClickable ? "  ▾" : "");
-            var s2 = Gfx.Measure(l2, f2);
-            line2Rect = new Rectangle(x, top + h1 + Theme.S(2), Math.Min(s2.Width + 2, w), h2);
-            Gfx.Text(g, l2, f2, LineTwoError ? Theme.Error : Theme.Muted, line2Rect, TextFormatFlags.EndEllipsis);
-        }
-    }
-
-    // ------------------------------------------------------------------ "laptop IP changed" banner
-    class Banner : Smooth
-    {
-        public string Line1 = "", Line2 = "Restored when you close IP Finder";
-        public readonly FlatButton RestoreBtn = new FlatButton("Restore", FlatButton.Kind.Inverse) { FontPt = 10f };
-        public Banner() { Controls.Add(RestoreBtn); RestoreBtn.BackColor = Theme.Ink; }
-        protected override void OnResize(EventArgs e)
-        {
-            base.OnResize(e);
-            int bw = Theme.S(92), bh = Theme.S(36);
-            RestoreBtn.Bounds = new Rectangle(Width - Theme.S(12) - bw, (Height - bh) / 2, bw, bh);
-        }
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            var g = e.Graphics; Gfx.Hq(g); g.Clear(BackColor);
-            Gfx.FillRound(g, Theme.Ink, new RectangleF(0, 0, Width, Height), Theme.S(12));
-            int x = Theme.S(16), w = RestoreBtn.Left - x - Theme.S(8);
-            var f1 = Theme.F(10f, Theme.W.Semibold); var f2 = Theme.F(8.5f);
-            int h1 = Gfx.Measure("A", f1).Height, h2 = Gfx.Measure("A", f2).Height, top = (Height - h1 - h2 - Theme.S(2)) / 2;
-            Gfx.Text(g, Line1, f1, Color.White, new Rectangle(x, top, w, h1), TextFormatFlags.EndEllipsis);
-            Gfx.Text(g, Line2, f2, Theme.OnInkMuted, new Rectangle(x, top + h1 + Theme.S(2), w, h2), TextFormatFlags.EndEllipsis);
-        }
-    }
-
-    // ------------------------------------------------------------------ toast message
-    class Toast : Smooth
-    {
-        public bool IsError;
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            var g = e.Graphics; Gfx.Hq(g); g.Clear(BackColor);
-            Gfx.FillRound(g, IsError ? Theme.Error : Theme.Ink, new RectangleF(0, 0, Width, Height), Height / 2f);
-            Gfx.TextCenter(g, Text, Theme.F(9.5f, Theme.W.Semibold), Color.White, new Rectangle(Theme.S(16), 0, Width - Theme.S(32), Height));
-        }
-    }
-
-    class LightRenderer : ToolStripProfessionalRenderer
-    {
-        public LightRenderer() : base(new LightColors()) { }
-        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e) { e.TextColor = e.Item.Enabled ? Theme.Ink : Color.FromArgb(160, 158, 152); base.OnRenderItemText(e); }
-        class LightColors : ProfessionalColorTable
+        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e) { e.TextColor = e.Item.Enabled ? Theme.Ink : Theme.Muted; base.OnRenderItemText(e); }
+        class MenuColors : ProfessionalColorTable
         {
             public override Color MenuItemSelected { get { return Theme.Subtle; } }
             public override Color MenuItemBorder { get { return Theme.Subtle; } }
@@ -739,11 +228,8 @@ namespace IPFinder
         }
     }
 
-    // ------------------------------------------------------------------ main window
     partial class MainForm : Form
     {
-        [DllImport("user32.dll")] static extern bool ReleaseCapture();
-        [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int msg, int w, int l);
         [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int val, int size);
 
         enum ScanState { Idle, Scanning, Stopping, Done }
@@ -751,134 +237,222 @@ namespace IPFinder
         readonly bool demo;
         readonly DeviceTable table = new DeviceTable();
         readonly IScanner scanner;
-
-        // controls
-        readonly IconButton closeBtn = new IconButton(IconButton.Kind.Close), minBtn = new IconButton(IconButton.Kind.Min), moreBtn = new IconButton(IconButton.Kind.More);
-        readonly HeroCard hero = new HeroCard();
-        readonly RowList others = new RowList();
-        readonly BottomBar bar = new BottomBar();
-        readonly Banner banner = new Banner();
-        readonly Toast toast = new Toast();
-        readonly System.Windows.Forms.Timer anim = new System.Windows.Forms.Timer { Interval = 33 };
-
-        // state
         ScanState state = ScanState.Idle;
         List<AdapterInfo> adapters = new List<AdapterInfo>();
-        string selectedAdapterId, heroKey, connectedKey;
+        string selectedAdapterId, scanAdapterId, connectedKey;
         List<Device> snapshot = new List<Device>();
-        DateTime scanStart, lastSlow = DateTime.MinValue, lastAdapter = DateTime.MinValue, toastUntil = DateTime.MinValue;
+        DateTime scanStart, lastSlow, lastAdapter, toastUntil;
         int lastVersion = -1;
         bool closing, busyConnecting;
-        volatile bool closeAfterConnect;   // volatile: set on the UI thread, read by the Connect background thread
-        Rectangle alsoRect;
-        readonly Stopwatch clock = Stopwatch.StartNew();
-        double lastTick;
+        volatile bool closeAfterConnect;   // also read by the Connect background thread
+        // Pulse uses the original 33 ms interval for its port activity bursts.
+        readonly System.Windows.Forms.Timer anim = new System.Windows.Forms.Timer { Interval = 33 };
 
-        const int W = 460, H = 760;   // window size at 100% scaling
+        readonly FlatButton appearance = new FlatButton("", FlatButton.Kind.Subtle) { Chevron = true };
+        readonly FlatButton moreBtn = new FlatButton("•••", FlatButton.Kind.Subtle) { AccessibleName = "More options" };
+        readonly Label title = Caption(18, Theme.W.Bold), subtitle = Caption();
+        readonly FlatButton adapter = new FlatButton("", FlatButton.Kind.Secondary, "\uE7F4") { Chevron = true, AccessibleName = "Wired adapter" };
+        readonly FlatButton scan = new FlatButton("Find device", FlatButton.Kind.Primary, "\uE72C");
+        readonly Surface searchBox = new Surface(), results = new Surface(), inspector = new Surface();
+        readonly TextBox filter = new TextBox { BorderStyle = BorderStyle.None, Font = Theme.F(10), AccessibleName = "Search devices" };
+        readonly Label searchHint = Caption();
+        readonly Label magnifier = new Label { Font = Theme.Icon, Text = "\uE721", TextAlign = ContentAlignment.MiddleCenter };
+        readonly Label scanStatus = Caption(), count = Caption(), emptyTitle = Caption(13, Theme.W.Semibold), emptyHelp = Caption(10);
+        readonly DeviceGrid grid = new DeviceGrid();
+        readonly Panel detailsHost = new Panel { AutoScroll = true };
+        readonly DeviceDetails info = new DeviceDetails();
+        readonly FlatButton connect = new FlatButton("Connect & open web page", FlatButton.Kind.Primary, "\uE8A7");
+        readonly FlatButton copyIp = new FlatButton("Copy IP", FlatButton.Kind.Secondary, "\uE8C8");
+        readonly Label connectHint = Caption(9);
+        readonly Panel footer = new Panel();
+        readonly Label link = Caption(9), laptop = Caption(9), network = Caption(9);
+        readonly FlatButton restore = new FlatButton("Restore", FlatButton.Kind.Secondary, "\uE7A7");
+        readonly Label toast = Caption(10, Theme.W.Semibold);
+        readonly ToolTip tips = new ToolTip();
+
+        static Label Caption(float size = 9.5f, Theme.W weight = Theme.W.Regular)
+        {
+            return new Label { Font = Theme.F(size, weight), TextAlign = ContentAlignment.MiddleLeft,
+                               AutoEllipsis = true, UseMnemonic = false };
+        }
+
+        static MainForm()
+        {
+            using (var g = Graphics.FromHwnd(IntPtr.Zero)) Theme.Scale = Math.Max(1f, g.DpiX / 96f);
+            Theme.Load();
+        }
 
         public MainForm(bool demoMode)
         {
             demo = demoMode;
-            using (var g = CreateGraphics()) Theme.Scale = Math.Max(1f, g.DpiX / 96f);
-            Text = "IP Finder";
-            FormBorderStyle = FormBorderStyle.None;
+            scanner = demo ? (IScanner)new DemoScanner(table) : new Scanner(table);
+            Text = demo ? "IP Finder   ·   Demo" : "IP Finder";
             StartPosition = FormStartPosition.CenterScreen;
-            BackColor = Theme.Bg;
-            ClientSize = new Size(Theme.S(W), Theme.S(H));
-            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            AutoScaleMode = AutoScaleMode.None;
+            DoubleBuffered = ResizeRedraw = true;
+            var area = Screen.FromPoint(Cursor.Position).WorkingArea;
+            MinimumSize = new Size(Math.Min(area.Width, Theme.S(752)), Math.Min(area.Height, Theme.S(493)));
+            Size = new Size(Math.Min(area.Width - Theme.S(24), Theme.S(1240)), Math.Min(area.Height - Theme.S(24), Theme.S(774)));
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
-            Controls.AddRange(new Control[] { toast, closeBtn, minBtn, moreBtn, hero, others, banner, bar });
-            banner.Visible = false; toast.Visible = false;
-
             SetupSwitch();
-            // wire up clicks
-            closeBtn.Click += (s, e) => Close();
-            minBtn.Click += (s, e) => WindowState = FormWindowState.Minimized;
+            Controls.AddRange(new Control[] { appearance, moreBtn, title, subtitle, adapter, scan,
+                searchBox, scanStatus, results, inspector, footer, toast });
+            searchBox.Controls.AddRange(new Control[] { searchHint, filter, magnifier });
+            results.Controls.AddRange(new Control[] { emptyTitle, emptyHelp, grid, count });
+            inspector.Controls.AddRange(new Control[] { detailsHost, copyIp, connect, connectHint });
+            detailsHost.Controls.Add(info);
+            footer.Controls.AddRange(new Control[] { link, laptop, network, restore });
+            scanStatus.TextAlign = network.TextAlign = ContentAlignment.MiddleRight;
+            emptyTitle.TextAlign = emptyHelp.TextAlign = toast.TextAlign = ContentAlignment.MiddleCenter;
+            toast.Visible = false;
+            tips.SetToolTip(moreBtn, "More options");
+            tips.SetToolTip(appearance, "Appearance");
+            appearance.Click += (s, e) => ShowThemeMenu();
             moreBtn.Click += (s, e) => ShowMoreMenu();
-            hero.MainBtn.Click += (s, e) => OnHeroMain();
-            hero.SecondBtn.Click += (s, e) => OnCopy();
-            hero.CopyRequested += (t, l) => { try { Clipboard.SetText(t); ShowToast(l + " copied", false); } catch { ShowToast("Couldn't access the clipboard.", true); } };
-            others.RowClicked += d => { heroKey = d.Key; RefreshDevices(true); };
-            bar.Btn.Click += (s, e) => { if (state == ScanState.Scanning) StopScan(); else StartScan(); };
-            bar.LineTwoClicked += ShowAdapterMenu;
-            banner.RestoreBtn.Click += (s, e) => RestoreNetwork(false);
+            adapter.Click += (s, e) => ShowAdapterMenu();
+            scan.Click += (s, e) => { if (state == ScanState.Scanning) StopScan(); else StartScan(); };
+            searchHint.Click += (s, e) => filter.Focus();
+            searchHint.Cursor = Cursors.IBeam;
+            filter.GotFocus += (s, e) => searchHint.Hide();
+            filter.LostFocus += (s, e) => searchHint.Visible = filter.Text.Length == 0;
+            filter.TextChanged += (s, e) => {
+                searchHint.Visible = !filter.Focused && filter.Text.Length == 0;
+                grid.RefreshRows(snapshot, filter.Text);
+            };
+            magnifier.Click += (s, e) => filter.Focus();
+            grid.DeviceChanged += ShowSelection;
+            copyIp.Click += (s, e) => CopyText(grid.Selected?.PrimaryIp, "IP address");
+            grid.CopyRequested += CopyText;
+            info.CopyRequested += CopyText;
+            connect.Click += (s, e) => OnConnect(grid.Selected);
+            restore.Click += (s, e) => RestoreNetwork();
+            Resize += (s, e) => DoLayout();
+            FormClosing += OnClosingForm;
+            Shown += (s, e) => { ApplyTheme(); DoLayout(); StartupRestore(); };
+            FormClosed += (s, e) => { anim.Dispose(); tips.Dispose(); };
 
-            scanner = demo ? (IScanner)new DemoScanner(table) : new Scanner(table);
             RefreshAdapters();
+            ApplyTheme();
+            DoLayout();
+            ShowSelection();
             UpdateAll();
             anim.Tick += (s, e) => Tick();
             anim.Start();
-            FormClosing += OnClosingForm;
-            Shown += (s, e) => StartupRestore();
         }
 
-        protected override CreateParams CreateParams
+        void ApplyTheme()
         {
-            get
+            if (IsHandleCreated)
             {
-                var cp = base.CreateParams;
-                cp.Style |= 0x00020000 | 0x00080000; // WS_MINIMIZEBOX | WS_SYSMENU: taskbar minimize/restore works
-                cp.ClassStyle |= 0x00020000;        // CS_DROPSHADOW: soft window shadow
-                return cp;
+                int dark = Theme.Dark ? 1 : 0;
+                try { DwmSetWindowAttribute(Handle, 20, ref dark, sizeof(int)); } catch { }
             }
+            BackColor = Theme.Bg;
+            appearance.Text = Theme.Dark ? "Dark" : "Light";
+            appearance.Symbol = Theme.Dark ? "\uE708" : "\uE706";
+            title.ForeColor = filter.ForeColor = emptyTitle.ForeColor = Theme.Ink;
+            subtitle.ForeColor = searchHint.ForeColor = magnifier.ForeColor = emptyHelp.ForeColor = count.ForeColor = connectHint.ForeColor = Theme.Muted;
+            inspector.BackColor = detailsHost.BackColor = info.BackColor = results.BackColor = searchBox.BackColor = filter.BackColor = Theme.Card;
+            grid.ApplyTheme();
+            ApplySwitchTheme();
+            UpdateAll();
+            Invalidate(true);
         }
 
-        protected override void OnHandleCreated(EventArgs e)
+        protected override bool ProcessCmdKey(ref Message msg, Keys keys)
         {
-            base.OnHandleCreated(e);
-            try { int round = 2; DwmSetWindowAttribute(Handle, 33, ref round, 4); } catch { } // rounded corners on Windows 11
+            if (!switchMode && keys == (Keys.Control | Keys.F)) { filter.Focus(); filter.SelectAll(); return true; }
+            if (filter.Focused && keys == Keys.Escape) { filter.Clear(); return true; }
+            return base.ProcessCmdKey(ref msg, keys);
         }
 
-        // ---------------------------------------------------------- layout
+        void FitDetails()
+        {
+            if (detailsHost.Width <= 0) return;
+            detailsHost.SuspendLayout();
+            info.Width = detailsHost.Width;
+            info.FitContent();
+            if (info.Height > detailsHost.Height)
+            {
+                info.Width -= SystemInformation.VerticalScrollBarWidth + Theme.S(6);
+                info.FitContent();
+            }
+            detailsHost.ResumeLayout(true);
+        }
+
         void DoLayout()
         {
-            int w = ClientSize.Width, h = ClientSize.Height, m = Theme.S(20);
-            int bs = Theme.S(40);
-            closeBtn.Bounds = new Rectangle(w - Theme.S(8) - bs, Theme.S(6), bs, Theme.S(36));
-            minBtn.Bounds = new Rectangle(closeBtn.Left - bs, Theme.S(6), bs, Theme.S(36));
-            moreBtn.Bounds = new Rectangle(minBtn.Left - bs, Theme.S(6), bs, Theme.S(36));
+            if (WindowState == FormWindowState.Minimized || closing) return;
+            int w = ClientSize.Width, h = ClientSize.Height;
+            bool compact = w < Theme.S(1020) || h < Theme.S(620);
+            int pad = Theme.S(compact ? 12 : 20), gap = Theme.S(compact ? 10 : 16);
+            int nav = Theme.S(compact ? 42 : 48);
+            deviceTab.SetBounds(pad, 0, Theme.S(154), nav);
+            switchTab.SetBounds(deviceTab.Right + gap, 0, Theme.S(148), nav);
+            moreBtn.SetBounds(w - pad - Theme.S(40), Theme.S(4), Theme.S(40), nav - Theme.S(8));
+            appearance.SetBounds(moreBtn.Left - Theme.S(108), moreBtn.Top, Theme.S(104), moreBtn.Height);
 
-            int tabWidth = (w - 2*m - Theme.S(8))/2;
-            deviceTab.SetBounds(m, Theme.S(50), tabWidth, Theme.S(38));
-            switchTab.SetBounds(w-m-tabWidth, deviceTab.Top, tabWidth, deviceTab.Height);
-            int top = Theme.S(100), barH = Theme.S(76);
-            int hh = switchMode ? 0 : hero.Measure(w - m * 2);
-            bool hasOthers = !switchMode && others.Rows.Count > 0;
+            int barH = Theme.S(44);
+            footer.SetBounds(0, h - barH, w, barH);
+            link.SetBounds(pad, 0, Theme.S(155), barH);
+            laptop.SetBounds(link.Right, 0, Theme.S(210), barH);
+            restore.SetBounds(w - pad - Theme.S(106), Theme.S(5), Theme.S(106), barH - Theme.S(10));
+            int end = restore.Visible ? restore.Left - gap : w - pad;
+            network.SetBounds(laptop.Right, 0, Math.Max(0, end - laptop.Right), barH);
 
-            // Make the window tall enough that the card (plus one "Also found" row) sits above the banner
-            // and bottom bar instead of covering them. Back to normal size when it fits; never taller than the screen.
-            int below = Theme.S(14) + (banner.Visible ? Theme.S(60 + 14) : 0) + barH;
-            int need = top + hh + (hasOthers ? Theme.S(20 + 18 + 8 + 68) : 0) + below;
-            var area = Screen.FromControl(this).WorkingArea;
-            int wantH = Math.Min(Math.Max(Theme.S(H), need), area.Height);
-            if (wantH != h)
-            {
-                ClientSize = new Size(w, wantH);
-                if (Bottom > area.Bottom) Top = Math.Max(area.Top, area.Bottom - Height);   // keep it on screen
-                h = ClientSize.Height;
-            }
-
-            bar.Bounds = new Rectangle(0, h - barH, w, barH);
-            int bottom = bar.Top - Theme.S(14);
-            if (banner.Visible) { banner.Bounds = new Rectangle(m, bottom - Theme.S(60), w - m * 2, Theme.S(60)); bottom = banner.Top - Theme.S(14); }
+            int top = nav + pad, bottom = footer.Top - pad;
+            int side = Math.Max(Theme.S(286), Math.Min(Theme.S(370), w * 28 / 100));
+            int right = switchMode ? w - pad : w - pad - side - gap;
+            var command = switchMode ? find : scan;
+            command.SetBounds(right - Theme.S(126), top, Theme.S(126), Theme.S(38));
+            int aw = Math.Min(Theme.S(238), right - pad - Theme.S(146) - (compact ? 0 : Theme.S(290)));
+            adapter.SetBounds(command.Left - Theme.S(8) - aw, top, aw, command.Height);
+            title.Visible = !compact;
+            subtitle.Visible = !compact && adapter.Left - pad > Theme.S(324);
+            title.SetBounds(pad, top - Theme.S(4), adapter.Left - pad - gap, Theme.S(35));
+            subtitle.SetBounds(pad, title.Bottom, title.Width, Theme.S(23));
+            int bodyTop = top + Theme.S(compact ? 48 : 69);
+            if (compact) adapter.SetBounds(pad, top, Math.Min(Theme.S(325), command.Left - gap - pad), command.Height);
 
             if (switchMode)
             {
-                card.Bounds = new Rectangle(m, top, w - m*2, bottom-top);
+                card.SetBounds(pad, bodyTop, w - 2 * pad, bottom - bodyTop);
                 PlaceSwitchControls();
             }
-            else hero.Bounds = new Rectangle(m, top, w - m * 2, hh);
+            else
+            {
+                int leftWidth = right - pad;
+                int searchWidth = Math.Min(Theme.S(312), leftWidth - Theme.S(178));
+                searchBox.SetBounds(pad, bodyTop, searchWidth, Theme.S(36));
+                magnifier.SetBounds(Theme.S(4), Theme.S(2), Theme.S(30), searchBox.Height - Theme.S(4));
+                filter.SetBounds(magnifier.Right, (searchBox.Height - filter.Height) / 2, searchWidth - Theme.S(44), filter.Height);
+                searchHint.Bounds = filter.Bounds;
+                searchHint.Text = filter.Width > Theme.S(240) ? "Search IP, MAC, model or manufacturer" : "Search devices";
+                scanStatus.SetBounds(searchBox.Right + Theme.S(6), bodyTop, right - searchBox.Right - Theme.S(6), searchBox.Height);
+                int tableTop = searchBox.Bottom + Theme.S(10);
+                results.SetBounds(pad, tableTop, leftWidth, bottom - tableTop);
+                int inset = Theme.S(3);
+                count.SetBounds(Theme.S(12), results.Height - Theme.S(36), leftWidth - Theme.S(24), Theme.S(34));
+                grid.SetBounds(inset, inset, leftWidth - 2 * inset, count.Top - inset);
+                int middle = grid.Top + grid.ColumnHeadersHeight + (grid.Height - grid.ColumnHeadersHeight) / 2;
+                int helpWidth = Math.Min(Theme.S(480), leftWidth - Theme.S(40));
+                emptyTitle.SetBounds((leftWidth - helpWidth) / 2, middle - Theme.S(75), helpWidth, Theme.S(32));
+                emptyHelp.SetBounds(emptyTitle.Left, emptyTitle.Bottom, helpWidth, Theme.S(115));
 
-            alsoRect = new Rectangle(m, hero.Bottom + Theme.S(20), w - m * 2, Theme.S(18));
-            others.Visible = hasOthers;
-            others.Bounds = new Rectangle(m, alsoRect.Bottom + Theme.S(8), w - m * 2, Math.Max(0, bottom - alsoRect.Bottom - Theme.S(8)));
-
+                inspector.SetBounds(right + gap, top, side, bottom - top);
+                int x = Theme.S(compact ? 12 : 16), col = side - 2 * x;
+                connectHint.SetBounds(x, inspector.Height - x - Theme.S(44), col, Theme.S(44));
+                connect.SetBounds(x, connectHint.Top - Theme.S(43), col, Theme.S(39));
+                copyIp.SetBounds(x, connect.Top - Theme.S(42), col, Theme.S(36));
+                detailsHost.SetBounds(x, x, col, copyIp.Top - x - Theme.S(8));
+                FitDetails();
+            }
             if (toast.Visible)
             {
-                var ts = Gfx.Measure(toast.Text, Theme.F(9.5f, Theme.W.Semibold));
-                int tw = Math.Min(w - m * 2, ts.Width + Theme.S(36)), th = Theme.S(40);
-                toast.Bounds = new Rectangle((w - tw) / 2, bottom - th, tw, th);
+                int width = Math.Min(w - 2 * pad, Gfx.Measure(toast.Text, toast.Font).Width + Theme.S(32));
+                int height = Gfx.WrapHeight(toast.Text, toast.Font, width - Theme.S(20)) + Theme.S(20);
+                toast.SetBounds((w - width) / 2, bottom - height, width, height);
                 toast.BringToFront();
             }
             Invalidate();
@@ -886,24 +460,28 @@ namespace IPFinder
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            var g = e.Graphics; Gfx.Hq(g); g.Clear(Theme.Bg);
-            using (var p = new Pen(Theme.Border)) g.DrawRectangle(p, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
-            int m = Theme.S(20);
-
-            // logo: black rounded square with a white dot, then the app name
-            var lr = new RectangleF(m, Theme.S(13), Theme.S(22), Theme.S(22));
-            Gfx.FillRound(g, Theme.Ink, lr, Theme.S(6));
-            Gfx.Dot(g, Color.White, lr.X + lr.Width / 2, lr.Y + lr.Height / 2, Theme.S(8));
-            Gfx.Text(g, "IP Finder", Theme.F(11.5f, Theme.W.Bold), Theme.Ink, new Rectangle(m + Theme.S(32), Theme.S(8), Theme.S(200), Theme.S(32)), TextFormatFlags.VerticalCenter);
-
-            if (!switchMode && others.Rows.Count > 0)
-                Gfx.Text(g, "Also found  ·  " + others.Rows.Count, Theme.F(9f, Theme.W.Semibold), Theme.Muted, alsoRect, TextFormatFlags.VerticalCenter);
+            base.OnPaint(e);
+            using (var pen = new Pen(Theme.Border))
+            {
+                e.Graphics.DrawLine(pen, 0, deviceTab.Bottom, ClientSize.Width, deviceTab.Bottom);
+                e.Graphics.DrawLine(pen, 0, footer.Top - 1, ClientSize.Width, footer.Top - 1);
+            }
         }
 
-        protected override void OnMouseDown(MouseEventArgs e)
+        void ShowThemeMenu()
         {
-            base.OnMouseDown(e);
-            if (e.Button == MouseButtons.Left && e.Y < Theme.S(48)) { try { ReleaseCapture(); SendMessage(Handle, 0xA1, 2, 0); } catch { } } // drag window
+            var menu = MenuRenderer.CreateMenu();
+            foreach (bool dark in new[] { true, false })
+            {
+                var item = new ToolStripMenuItem((dark == Theme.Dark ? "✓  " : "     ") + (dark ? "Dark" : "Light"));
+                item.Click += (s, e) => {
+                    bool saved = Theme.Save(dark);
+                    ApplyTheme();
+                    if (!saved) ShowToast("Couldn't save this appearance for next time.", true);
+                };
+                menu.Items.Add(item);
+            }
+            menu.Show(appearance, new Point(0, appearance.Height));
         }
 
         // ---------------------------------------------------------- adapters
@@ -920,27 +498,27 @@ namespace IPFinder
         void ShowAdapterMenu()
         {
             RefreshAdapters();
-            if (adapters.Count < 2) return;
-            var menu = new ContextMenuStrip { Renderer = new LightRenderer(), ShowImageMargin = false, Font = Theme.F(10f) };
+            if (adapters.Count == 0) return;
+            var menu = MenuRenderer.CreateMenu();
             foreach (var a in adapters)
             {
                 var item = new ToolStripMenuItem((a.Id == selectedAdapterId ? "✓  " : "     ") + a.Name + "  —  " + (a.Up ? "connected" : "no cable") + "   (" + a.Description + ")");
                 var id = a.Id;
                 item.Click += (s, e) =>
                 {
-                    if (search != null || state == ScanState.Scanning) { ShowToast("Stop the scan before switching ports.", true); return; }
+                    if (search != null || scanner.Running || blinking || busyConnecting || state == ScanState.Scanning) { ShowToast("Stop the scan before switching ports.", true); return; }
                     selectedAdapterId = id; RefreshAdapters(); UpdateAll();
                 };
                 menu.Items.Add(item);
             }
-            menu.Show(bar, new Point(Theme.S(60), -menu.PreferredSize.Height - Theme.S(4)));
+            menu.Show(adapter, new Point(0, adapter.Height));
         }
 
         void ShowMoreMenu()
         {
-            var menu = new ContextMenuStrip { Renderer = new LightRenderer(), ShowImageMargin = false, Font = Theme.F(10f) };
-            var restore = new ToolStripMenuItem("Restore my network settings") { Enabled = NetConfig.Pending };
-            restore.Click += (s, e) => RestoreNetwork(false);
+            var menu = MenuRenderer.CreateMenu();
+            var restore = new ToolStripMenuItem("Restore my network settings") { Enabled = NetConfig.Pending && !busyConnecting };
+            restore.Click += (s, e) => RestoreNetwork();
             var credsItem = new ToolStripMenuItem("Default logins (view / edit list)…");
             credsItem.Click += (s, e) => Creds.OpenFile();
             var logs = new ToolStripMenuItem("Open log folder");
@@ -959,10 +537,11 @@ namespace IPFinder
             menu.Show(moreBtn, new Point(moreBtn.Width - Theme.S(230), moreBtn.Height + Theme.S(2)));
         }
 
+
         // ---------------------------------------------------------- scanning
         void StartScan()
         {
-            if (state == ScanState.Scanning || state == ScanState.Stopping) return;
+            if (busyConnecting || switchMode || state == ScanState.Scanning || state == ScanState.Stopping) return;
             RefreshAdapters();
             var a = Current;
             if (a == null) { ShowToast("No Ethernet port found. Plug in a USB Ethernet adapter.", true); return; }
@@ -971,10 +550,12 @@ namespace IPFinder
             table.SetOwn(macs, ips);
             table.Clear();
             Identify.Reset();
-            heroKey = null; connectedKey = null;
+
+            scanAdapterId = a.Id;
+            connectedKey = null;
             snapshot = new List<Device>();
-            hero.Dev = null; hero.Cred = null;
-            others.Sync(snapshot);
+            filter.Clear();
+            grid.RefreshRows(snapshot, "");
             scanner.Start(a);
             scanStart = DateTime.Now;
             state = ScanState.Scanning;
@@ -989,43 +570,26 @@ namespace IPFinder
             UpdateAll();
         }
 
-        // Called ~30 times a second by the timer: animations + polling the scanner.
+
         void Tick()
         {
-            double now = clock.Elapsed.TotalSeconds, dt = Math.Min(0.1, now - lastTick);
-            lastTick = now;
+            if (closing) return;
             if (blinking) Pulse();
-            hero.Phase += (float)dt; bar.Phase += (float)dt;
-            if (hero.State == HeroCard.Mode.Listening) hero.Invalidate();
-            if (bar.Spinning) bar.Invalidate();
-
             if (state == ScanState.Stopping && !scanner.Running) { state = ScanState.Done; UpdateAll(); }
             if (state == ScanState.Scanning && (DateTime.Now - scanStart).TotalMinutes >= 3) StopScan();
-            if (toast.Visible && DateTime.Now > toastUntil) { toast.Visible = false; DoLayout(); }
-
-            if ((DateTime.Now - lastSlow).TotalMilliseconds > 300)
+            if (toast.Visible && DateTime.Now > toastUntil) toast.Visible = false;
+            if ((DateTime.Now - lastSlow).TotalMilliseconds < 300) return;
+            lastSlow = DateTime.Now;
+            if ((DateTime.Now - lastAdapter).TotalSeconds > 2) RefreshAdapters();
+            int version = table.Version;
+            if (version != lastVersion)
             {
-                lastSlow = DateTime.Now;
-                if ((DateTime.Now - lastAdapter).TotalSeconds > 2) RefreshAdapters();
-                int v = table.Version;
-                RefreshDevices(v != lastVersion);
-                lastVersion = v;
+                lastVersion = version;
+                snapshot = table.Snapshot();
+                if (!demo && scanAdapterId == selectedAdapterId)
+                    foreach (var d in snapshot) Identify.Start(d, ReachableIp(d), table);
+                grid.RefreshRows(snapshot, filter.Text);
             }
-        }
-
-        // Picks which device goes in the big card and which go in the list below it.
-        void RefreshDevices(bool dataChanged)
-        {
-            if (dataChanged) snapshot = table.Snapshot();
-            if (dataChanged && !demo)
-                foreach (var d in snapshot) Identify.Start(d, ReachableIp(d), table);   // ask devices we can already talk to
-            Device heroDev = snapshot.FirstOrDefault(d => d.Key == heroKey)
-                ?? snapshot.FirstOrDefault(d => d.PrimaryIp != null)
-                ?? snapshot.FirstOrDefault();
-            if (heroDev != null) heroKey = heroDev.Key;
-            if (dataChanged) others.Sync(snapshot.Where(d => heroDev == null || d.Key != heroDev.Key).ToList());
-            hero.Dev = heroDev;
-            hero.Cred = heroDev != null ? Creds.Lookup(heroDev.Vendor, heroDev.Names, heroDev.Methods.Contains("onvif")) : null;
             UpdateAll();
         }
 
@@ -1043,85 +607,120 @@ namespace IPFinder
             return null;
         }
 
-        int lastSec = -1;
+
+        void ShowSelection()
+        {
+            var d = grid.Selected;
+            if (d?.Key != info.DeviceKey) detailsHost.AutoScrollPosition = Point.Empty;
+            info.SetDevice(d);
+            FitDetails();
+            UpdateActions();
+            UpdateResults();
+        }
+
+        void UpdateActions()
+        {
+            var d = grid.Selected;
+            bool hasIp = d?.PrimaryIp != null;
+            bool wrongPort = scanAdapterId != null && selectedAdapterId != scanAdapterId;
+            copyIp.Enabled = hasIp;
+            connect.Enabled = hasIp && !busyConnecting && Current != null && !wrongPort;
+            connect.Text = busyConnecting ? "Setting up laptop…" :
+                d != null && d.Key == connectedKey ? "Open web page again" : "Connect & open web page";
+            connectHint.Text = wrongPort ? "Scan again on this adapter before connecting." :
+                d != null && !hasIp && d.Dhcp ? "Waiting for DHCP. Connect the device to a DHCP network or use its maker’s tool to set an IP." :
+                "Connect may change your laptop IP. Use Restore or close IP Finder to undo it.";
+        }
+
+        void UpdateResults()
+        {
+            bool running = state == ScanState.Scanning || state == ScanState.Stopping;
+            var elapsed = DateTime.Now - scanStart;
+            scan.Text = running ? "Stop" : state == ScanState.Idle ? "Find device" : "Scan again";
+            scan.Symbol = running ? "\uE71A" : "\uE72C";
+            scan.Style = running ? FlatButton.Kind.Secondary : FlatButton.Kind.Primary;
+            scan.Enabled = !busyConnecting && state != ScanState.Stopping;
+            scanStatus.ForeColor = running ? Theme.Accent : Theme.Muted;
+            scanStatus.Text = state == ScanState.Idle ? "Ready" : state == ScanState.Stopping ? "Stopping…" :
+                running ? "Scanning   " + elapsed.ToString(@"m\:ss") : "●   Scan finished";
+            string total = snapshot.Count + (snapshot.Count == 1 ? " device" : " devices");
+            count.Text = filter.Text.Trim().Length == 0 ? total + " found" : grid.Rows.Count + " of " + total + " shown";
+            bool empty = grid.Rows.Count == 0;
+            emptyTitle.Visible = emptyHelp.Visible = empty;
+            if (!empty) return;
+            emptyHelp.ForeColor = Theme.Muted;
+            if (filter.Text.Trim().Length > 0)
+            {
+                emptyTitle.Text = "No matching devices";
+                emptyHelp.Text = "Try another IP, MAC address, model or manufacturer.";
+            }
+            else if (running)
+            {
+                emptyTitle.Text = "Listening for devices…";
+                string warning = Current != null && !Current.Up ? "No cable detected. Plug into the device’s network port." : scanner.Warning;
+                emptyHelp.ForeColor = warning == null ? Theme.Muted : Theme.Error;
+                emptyHelp.Text = warning ?? (elapsed.TotalSeconds > 25 ?
+                    "Still quiet. Power-cycle the device or reconnect its cable so it announces its address." :
+                    scanner.Sweeping ? "Also checking common factory-default addresses…" : "Most devices show up within a few seconds.");
+            }
+            else if (state == ScanState.Done)
+            {
+                emptyTitle.Text = "No devices found";
+                emptyHelp.Text = "Check the cable and PoE power. Then scan again and power-cycle the device while IP Finder is listening.";
+            }
+            else
+            {
+                emptyTitle.Text = "Plug into the device";
+                emptyHelp.Text = "1. Plug in the device. Use an injector for PoE.\n\n" +
+                                 "2. Choose an adapter and press Find device.\n\n" +
+                                 "3. Still waiting after 20 seconds? Power-cycle the device or reconnect its cable.";
+            }
+        }
+
         void UpdateAll()
         {
             var cur = Current;
-            var el = DateTime.Now - scanStart;
-            string clockText = string.Format("{0}:{1:00}", (int)el.TotalMinutes, el.Seconds);
-            int found = snapshot.Count;
-
-            // ---- big card
-            if (hero.Dev != null) hero.State = HeroCard.Mode.Device;
-            else if (state == ScanState.Scanning || state == ScanState.Stopping) hero.State = HeroCard.Mode.Listening;
-            else if (state == ScanState.Done) hero.State = HeroCard.Mode.NoResults;
-            else hero.State = HeroCard.Mode.Idle;
-            hero.Elapsed = clockText;
-            hero.ConnectedToThis = hero.Dev != null && hero.Dev.Key == connectedKey;
-            hero.Warning = scanner.Warning;
-            if (cur != null && !cur.Up) hero.Warning = "No cable detected. Plug into the device's network port.";
-            hero.Tip = el.TotalSeconds > 25 ? "Still quiet. Power-cycle the device or unplug and replug its cable. It will announce its IP when it starts up."
-                     : scanner.Sweeping ? "Also checking common factory-default addresses…"
-                     : "Most devices show up within a few seconds.";
-            hero.MainBtn.Enabled = !busyConnecting;
-
-            // ---- bottom bar
-            bar.Spinning = state == ScanState.Scanning || state == ScanState.Stopping;
-            bar.Btn.Visible = state != ScanState.Idle || found > 0;
-            if (state == ScanState.Scanning) { bar.Line1 = (found == 0 ? "Scanning" : found == 1 ? "1 device" : found + " devices") + " · " + clockText; bar.Btn.Text = "Stop"; bar.Btn.Style = FlatButton.Kind.Subtle; }
-            else if (state == ScanState.Stopping) { bar.Line1 = "Stopping…"; bar.Btn.Text = "Stop"; }
-            else if (state == ScanState.Done) { bar.Line1 = "Scan finished · " + (found == 1 ? "1 device" : found + " devices"); bar.Btn.Text = "Scan again"; bar.Btn.Style = FlatButton.Kind.Subtle; }
-            else bar.Line1 = "Ready";
-            bar.Btn.Enabled = state != ScanState.Stopping;
-            if (cur == null) { bar.Line2 = "No Ethernet port found"; bar.LineTwoError = true; bar.DotColor = Theme.Error; }
-            else
-            {
-                bar.Line2 = cur.Name + " · " + (cur.Up ? "cable connected" : "no cable") + (cur.Ipv4 != null ? " · " + cur.Ipv4 : "");
-                bar.LineTwoError = false; bar.DotColor = cur.Up ? Theme.Live : Theme.Border;
-            }
+            bool pending = NetConfig.Pending;
+            string port = cur == null ? "No Ethernet adapter" : cur.Name + " · " + cur.Description;
+            if (adapter.Text != port) { adapter.Text = port; tips.SetToolTip(adapter, port); }
+            adapter.Enabled = adapters.Count > 0 && !busyConnecting && !blinking && search == null &&
+                              !scanner.Running && state != ScanState.Scanning && state != ScanState.Stopping;
+            title.Text = switchMode ? "Trace switch port" : "Discovered devices";
+            subtitle.Text = switchMode ? "Identify the switch and port for the cable connected to your laptop." :
+                "Find cameras, panels, and controllers on Ethernet.";
             if (switchMode) UpdateSwitch(cur);
-            bar.LineTwoClickable = adapters.Count > 1;
-            bar.Invalidate(); bar.Btn.Invalidate();
+            else { UpdateActions(); UpdateResults(); info.Invalidate(); }
+            bool up = cur != null && cur.Up;
+            string speed = up && cur.Speed > 0 && cur.Speed < 1000000000000L ?
+                (cur.Speed >= 1000000000 ? (cur.Speed / 1000000000d).ToString("0.##") + " Gbps" : cur.Speed / 1000000 + " Mbps") + " link" :
+                "Ethernet connected";
+            link.Text = "●   " + (up ? speed : cur == null ? "No Ethernet port" : "Cable disconnected");
+            link.ForeColor = up ? Theme.Live : Theme.Error;
+            laptop.Text = "Laptop IP   " + (cur?.Ipv4 ?? "—");
+            laptop.ForeColor = Theme.Muted;
+            footer.BackColor = pending ? Theme.Selection : Theme.Bg;
+            network.ForeColor = pending ? Theme.Accent : Theme.Muted;
+            network.Text = !pending ? "Laptop network settings unchanged" :
+                NetConfig.AppliedIp == null ? "Restore needed" :
+                NetConfig.AppliedIp == cur?.Ipv4 ? "Temporary IP · Restores on exit" : "Temporary IP " + NetConfig.AppliedIp;
+            restore.Enabled = !busyConnecting;
+            if (restore.Visible != pending) { restore.Visible = pending; DoLayout(); }
+        }
 
-            // ---- banner
-            bool showBanner = NetConfig.Pending;
-            banner.Line1 = NetConfig.AppliedIp != null ? "Laptop is temporarily " + NetConfig.AppliedIp : "Your Ethernet settings were changed";
-            if (banner.Visible != showBanner) banner.Visible = showBanner;
-            banner.Invalidate();
-
-            // re-measure the card (its height depends on content) and repaint
+        void ShowToast(string message, bool error)
+        {
+            toast.Text = message;
+            toast.BackColor = Theme.Subtle;
+            toast.ForeColor = error ? Theme.Error : Theme.Ink;
+            toastUntil = DateTime.Now.AddSeconds(error ? 6 : 3);
+            toast.Visible = true;
             DoLayout();
-            hero.Invalidate();
-            int sec = (int)el.TotalSeconds;
-            if (sec != lastSec) { lastSec = sec; others.RefreshRows(); }
         }
 
-        void ShowToast(string text, bool error)
+        void CopyText(string value, string label)
         {
-            toast.Text = text; toast.IsError = error; toast.Visible = true;
-            toastUntil = DateTime.Now.AddSeconds(error ? 6 : 3.5);
-            DoLayout(); toast.Invalidate();
-        }
-
-        // ---------------------------------------------------------- button actions
-        void OnHeroMain()
-        {
-            if (hero.State == HeroCard.Mode.Idle || hero.State == HeroCard.Mode.NoResults) { StartScan(); return; }
-            if (hero.State == HeroCard.Mode.Device) OnConnect(hero.Dev);
-        }
-
-        void OnCopy()
-        {
-            var ip = hero.Dev == null ? null : hero.Dev.PrimaryIp;
-            if (ip == null) return;
-            try
-            {
-                Clipboard.SetText(ip);
-                hero.SecondBtn.Text = "Copied ✓";
-                var t = new System.Windows.Forms.Timer { Interval = 1400 };
-                t.Tick += (s, e) => { t.Stop(); t.Dispose(); hero.SecondBtn.Text = "Copy IP address"; };
-                t.Start();
-            }
+            if (string.IsNullOrEmpty(value)) return;
+            try { Clipboard.SetText(value); ShowToast(label + " copied", false); }
             catch { ShowToast("Couldn't access the clipboard.", true); }
         }
 
@@ -1130,9 +729,9 @@ namespace IPFinder
         {
             var ip = dev == null ? null : dev.PrimaryIp;
             var a = Current;
-            if (ip == null || a == null || busyConnecting) return;
+            if (ip == null || a == null || a.Id != scanAdapterId || busyConnecting) return;
             busyConnecting = true;
-            hero.MainBtn.Text = "Setting up laptop…"; hero.MainBtn.Arrow = null; hero.MainBtn.Enabled = false;
+            UpdateAll();
             var avoid = table.AllKnownIps();
             var key = dev.Key;
             new Thread(() =>
@@ -1167,6 +766,7 @@ namespace IPFinder
                     busyConnecting = false;
                     if (closeAfterConnect) { Close(); return; }
                     if (!err) connectedKey = key;
+                    RefreshAdapters();
                     // Now the laptop is on the device's range, so it can ask the device what model it is.
                     if (!err && !demo) Identify.Start(dev, ip, table, afterConnect: true);
                     ShowToast(msg, err);
@@ -1175,12 +775,13 @@ namespace IPFinder
             }) { IsBackground = true }.Start();
         }
 
-        void RestoreNetwork(bool silent)
+        void RestoreNetwork()
         {
-            if (!NetConfig.Pending) return;
+            if (busyConnecting || !NetConfig.Pending) return;
             string err = demo ? DemoScanner.FakeRestore() : NetConfig.Restore();
             connectedKey = null;
-            if (!silent) ShowToast(err == null ? "Network settings restored." : "Restore failed: " + err, err != null);
+            RefreshAdapters();
+            ShowToast(err == null ? "Network settings restored." : "Restore failed: " + err, err != null);
             UpdateAll();
         }
 
@@ -1239,9 +840,13 @@ namespace IPFinder
                     () => { t.Observe("C0:56:E3:4A:19:B2", "192.168.1.64", "announce"); t.LookingFor("C0:56:E3:4A:19:B2", "192.168.1.1"); },
                     () => { t.Observe("C0:56:E3:4A:19:B2", "192.168.1.64", "onvif"); t.Name("C0:56:E3:4A:19:B2", "DS-2CD2143G2-I"); },
                     () => { t.Dhcp("AC:CC:8E:21:7F:03", "AXIS M3106-L"); },
-                    () => { t.Observe("00:40:8C:10:22:9C", "10.20.30.45", "arp"); t.LookingFor("00:40:8C:10:22:9C", "10.20.30.1"); }
+                    () => { t.Observe("00:40:8C:10:22:9C", "10.20.30.45", "arp"); t.LookingFor("00:40:8C:10:22:9C", "10.20.30.1"); t.Name("00:40:8C:10:22:9C", "P3265-LVE"); },
+                    () => { t.Observe("00:0F:E5:7A:11:04", "192.168.0.251", "arp"); t.Name("00:0F:E5:7A:11:04", "LP1502"); },
+                    () => { t.NetInfo("74:C9:29:76:AA:09", "192.168.1.108", "255.255.255.0", "192.168.1.1"); t.Name("74:C9:29:76:AA:09", "IPC-HDW5442T"); },
+                    () => { t.Observe("E4:30:22:8A:01:29", "192.168.40.23", "onvif"); t.Name("E4:30:22:8A:01:29", "QND-7022R"); },
+                    () => t.Observe("02:46:38:25:EB:04", "169.254.22.7", "mdns")
                 };
-                int[] delays = { 2600, 1500, 2500, 3000 };
+                int[] delays = { 1600, 900, 1900, 1000, 800, 800, 800, 800 };
                 for (int i = 0; i < script.Length && run; i++)
                 {
                     var until = DateTime.Now.AddMilliseconds(delays[i]);

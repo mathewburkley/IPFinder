@@ -1,15 +1,30 @@
 # IP Finder
 
-A free, single-file Windows tool for low-voltage and security technicians that finds the IP address of a
-camera, access panel or controller plugged into the laptop — **without changing the
-laptop's network settings**. It works on any IP range.
+A free, single-file Windows tool for low-voltage and security technicians. Find the IP address of a
+camera, access panel or controller connected to your laptop, or trace the switch port at the other
+end of a cable. Discovery leaves the laptop's IP address alone.
 
-## Tracing a camera cable (Switch tab)
+## Discover devices
 
-Finds which switch and port a camera's drop lands on.
+1. Plug into a device or switch. A directly connected PoE device needs power from an injector.
+2. Choose your wired adapter and press **Find device**. The first result is selected automatically.
+   Press **Stop** to finish early. **Scan again** starts a fresh list.
+3. Pick a row to see its IP addresses, manufacturer, model, discovery methods and available default
+   login. Click a column heading to sort, drag its edge to resize, or right-click a row to copy a value.
+4. Press **Ctrl+F** to search by IP, MAC, model or manufacturer. **Esc** in the search box clears it.
+   If the search hides your selection, pick a visible row before connecting.
+5. **Copy IP** puts the address on the clipboard. **Connect & open web page** may temporarily
+   put your laptop on the device's subnet. **Restore** is available on both tabs while settings
+   need restoring. Closing IP Finder with the **X** also restores the saved settings.
+
+Resize or maximize the window to suit your screen. On narrow windows, manufacturer and MAC
+appear on a second line in the same row. The **Dark** or **Light** menu at the top changes
+the appearance. The app remembers your choice in `%LocalAppData%\IPFinder\appearance.txt`.
+
+## Trace switch port
 
 When it's OK to take the device offline, unplug it and plug the drop into your
-laptop. Choose **Switch** and **Find switch**. It listens for up to two minutes
+laptop. Choose **Trace switch port** and **Find switch**. It listens for up to two minutes
 for an LLDP or CDP announcement, then shows the switch name and port, plus the
 model, VLAN and management IP when the switch shares them. Check **More details**
 for the full information, or **Copy switch info** for your notes.
@@ -31,10 +46,8 @@ flash too. Stop blinking and reconnect the camera when you're finished.
   (`pktmon`): ARP announcements, DHCP requests, ONVIF, mDNS, UPnP and LLDP.
 - Sends discovery probes (ONVIF / UPnP / mDNS) and checks common factory-default
   addresses (Hikvision, Dahua, Axis, Mercury, etc.) by raw ARP.
-- Shows each device with its IP, manufacturer (from its MAC), model name, and the
-  gateway it's looking for.
-- **Connect** gives the laptop a temporary free address next to the device and opens its
-  web page, then restores the laptop's original settings on exit.
+- Shows **Gateway** when a device reports it. **Looking for** shows a recent address the
+  device asked about, which may belong to another device.
 - **Default login** panel shows the common default username/password for the detected
   maker, from an editable list (see below).
 
@@ -67,9 +80,11 @@ The .exe lands in `bin\Release\net48\IPFinder.exe`.
 |---------------|-------------------------------------------------------------------------|
 | `Program.cs`  | Startup: admin check, single-instance, launches the window.             |
 | `Core.cs`     | The engine: packet capture & parsing, ARP, device table, network config, default-logins. No UI. |
-| `UI.cs`       | The interface: all the custom-drawn controls and the main window.       |
+| `UI.cs`       | The main window, appearance, shared buttons, scan and network actions. |
+| `DeviceGrid.cs` | The results table, search, sorting, selection and right-click copying. |
+| `DeviceDetails.cs` | IP addresses, discovery details and default login for the selected row. |
 | `SwitchInfo.cs` | Reads a switch's LLDP / CDP announcement (name, port, VLAN, model).   |
-| `SwitchView.cs` | The Switch tab: finding the switch and blinking the port.             |
+| `SwitchView.cs` | The Trace switch port tab, switch details and activity light controls. |
 | `app.ico`     | Taskbar / window icon.                                                  |
 | `oui.gz`      | Compressed MAC-prefix → manufacturer table, embedded in the .exe.       |
 
@@ -92,5 +107,5 @@ hardware yet. The .exe is not code-signed, so Windows SmartScreen may warn on fi
 
 ## Handy flags
 
-- `IPFinder.exe --demo` — fake devices, no admin needed. Good for training/screenshots.
+- `IPFinder.exe --demo` — seven sample devices and a simulated switch. Connect, Restore and port blinking are simulated. No admin rights needed.
 - `IPFinder.exe --parse <capture.pcapng>` — parse a saved capture and print what it finds (dev/test).
