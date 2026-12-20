@@ -335,7 +335,26 @@ namespace IPFinder
         public string PrimaryIp { get; private set; }
         bool primarySent;          // the device has sent traffic from PrimaryIp
         DateTime primaryHeard;     // when it last did
+        string pendingIp, previousIp;
         const int QuietSeconds = 10;
+
+        void SetPrimary(string ip, bool sent, DateTime heard)
+        {
+            previousIp = PrimaryIp;
+            PrimaryIp = ip;
+            primarySent = sent;
+            primaryHeard = heard;
+            pendingIp = null;
+        }
+
+        // A camera might send just one packet after a change. The UI timer checks
+        // again even if the camera stays silent for the rest of the scan.
+        public bool FollowIfQuiet(DateTime now)
+        {
+            if (pendingIp == null || (now - primaryHeard).TotalSeconds < QuietSeconds) return false;
+            SetPrimary(pendingIp, true, IpSeen[pendingIp]);
+            return true;
+        }
 
         public void RecordIp(string ip, string method)
         {
@@ -346,27 +365,26 @@ namespace IPFinder
 
             if (ip == PrimaryIp)
             {
-                if (sent) { primarySent = true; primaryHeard = now; }
+                if (sent) { primarySent = true; primaryHeard = now; pendingIp = null; }
             }
-            else
+            else if (PrimaryIp == null) SetPrimary(ip, sent, now);
+            else if (U.IsLinkLocal(ip) != U.IsLinkLocal(PrimaryIp))
             {
-                bool take;
-                if (PrimaryIp == null) take = true;
-                // A normal address beats a link-local (169.254.x.x) one.
-                else if (U.IsLinkLocal(ip) != U.IsLinkLocal(PrimaryIp)) take = !U.IsLinkLocal(ip);
-                // An advertised address never replaces one we already have.
-                else if (!sent) take = false;
-                // Follow the device to a new address when it announces it, when we only had an
-                // advertised address, or when the old address has gone quiet (the tech changed the IP).
-                else take = announced || !primarySent || (now - primaryHeard).TotalSeconds >= QuietSeconds;
-                if (take) { PrimaryIp = ip; primarySent = sent; primaryHeard = now; }
+                if (!U.IsLinkLocal(ip)) SetPrimary(ip, sent, now);
+            }
+            else if (sent)
+            {
+                if (announced || !primarySent || (now - primaryHeard).TotalSeconds >= QuietSeconds)
+                    SetPrimary(ip, true, now);
+                // A late packet from the previous address shouldn't undo a fresh announcement.
+                else if (method != "ip" || ip != previousIp) pendingIp = ip;
             }
 
             IpSeen[ip] = now;
             Looking.Remove(ip);
             if (IpSeen.Count > 6)
             {
-                var oldest = IpSeen.Where(k => k.Key != PrimaryIp).OrderBy(k => k.Value).First();
+                var oldest = IpSeen.Where(k => k.Key != PrimaryIp && k.Key != pendingIp).OrderBy(k => k.Value).First();
                 IpSeen.Remove(oldest.Key);
             }
         }
@@ -388,7 +406,8 @@ namespace IPFinder
         {
             return new Device
             {
-                Key = Key, Mac = Mac, Vendor = Vendor, PrimaryIp = PrimaryIp, primarySent = primarySent, primaryHeard = primaryHeard,
+                Key = Key, Mac = Mac, Vendor = Vendor, PrimaryIp = PrimaryIp,
+                primarySent = primarySent, primaryHeard = primaryHeard, previousIp = previousIp, pendingIp = pendingIp,
                 IpSeen = new Dictionary<string, DateTime>(IpSeen),
                 Looking = new Dictionary<string, DateTime>(Looking),
                 Names = new List<string>(Names),
@@ -405,7 +424,6 @@ namespace IPFinder
         public readonly HashSet<string> OwnMacs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public readonly HashSet<string> OwnIps = new HashSet<string>();
         int version;
-        public int Version { get { lock (L) return version; } }
 
         public void Clear() { lock (L) { d.Clear(); version++; } }
         public bool IsOwnMac(string mac) { lock (L) return OwnMacs.Contains(mac); }
@@ -593,8 +611,22 @@ namespace IPFinder
 
         public List<Device> Snapshot()
         {
+            int first = -1;
+            return SnapshotIfChanged(ref first);
+        }
+
+        public List<Device> SnapshotIfChanged(ref int lastVersion)
+        {
             List<Device> list;
-            lock (L) list = d.Values.OrderBy(v => v.First).Select(v => v.Clone()).ToList();
+            lock (L)
+            {
+                var now = DateTime.Now;
+                foreach (var device in d.Values)
+                    if (device.FollowIfQuiet(now)) version++;
+                if (lastVersion == version) return null;
+                lastVersion = version;
+                list = d.Values.OrderBy(v => v.First).Select(v => v.Clone()).ToList();
+            }
             // Two devices (two MACs) using the same main IP is an address conflict the tech needs to see.
             foreach (var x in list)
                 if (x.Mac != null && x.PrimaryIp != null)
@@ -810,6 +842,7 @@ namespace IPFinder
                 Onvif(s, out ips, out names);
                 if (ips.Count > 0 || names.Count > 0)
                 {
+                    if (!local && ips.Contains(sip)) t.Observe(src, sip, "ip");
                     t.Observe(src, null, "onvif");
                     // Prefer the address that sent the reply over other advertised interfaces.
                     foreach (var ip in ips.OrderByDescending(ip => ip == sip)) t.Observe(src, ip, "onvif");
@@ -821,6 +854,7 @@ namespace IPFinder
                 var s = Encoding.UTF8.GetString(f, p, plen);
                 string ip, location;
                 Ssdp(s, out ip, out location);
+                if (!local && ip == sip) t.Observe(src, sip, "ip");
                 if (ip != null) { t.Observe(src, ip, "ssdp"); t.SetLocation(src, location); }
             }
             else if (sport == 37020 || sport == 37810)
@@ -1509,7 +1543,12 @@ namespace IPFinder
                     if (method == null) continue;
                     t.ObserveIpOnly(from, method, names);
                     var mac = Arp.Resolve(from, sockIp);
-                    if (mac != null) { t.Observe(mac, from, method); t.SetLocation(mac, location); foreach (var nm in names) t.Name(mac, nm); }
+                    if (mac != null)
+                    {
+                        t.Observe(mac, from, "arp");
+                        t.SetLocation(mac, location);
+                        foreach (var nm in names) t.Name(mac, nm);
+                    }
                 }
                 catch (SocketException) { }
                 catch (ObjectDisposedException) { }

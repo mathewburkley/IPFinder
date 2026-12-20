@@ -768,11 +768,10 @@ namespace IPFinder
             if ((DateTime.Now - lastSlow).TotalMilliseconds < 300) return;
             lastSlow = DateTime.Now;
             if ((DateTime.Now - lastAdapter).TotalSeconds > 2) RefreshAdapters();
-            int version = table.Version;
-            if (version != lastVersion)
+            var changes = table.SnapshotIfChanged(ref lastVersion);
+            if (changes != null)
             {
-                lastVersion = version;
-                snapshot = table.Snapshot();
+                snapshot = changes;
                 if (!demo && scanAdapterId == selectedAdapterId)
                     foreach (var d in snapshot) Identify.Start(d, ReachableIp(d), table);
                 grid.RefreshRows(snapshot, filter.Text);
