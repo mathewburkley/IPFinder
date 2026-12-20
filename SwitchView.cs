@@ -11,14 +11,14 @@ namespace IPFinder
 {
     partial class MainForm
     {
-        readonly FlatButton deviceTab = new FlatButton("Device", FlatButton.Kind.Primary);
-        readonly FlatButton switchTab = new FlatButton("Switch", FlatButton.Kind.Subtle);
+        readonly FlatButton deviceTab = new FlatButton("Discover devices", FlatButton.Kind.ActiveTab, "\uE7C1");
+        readonly FlatButton switchTab = new FlatButton("Trace switch port", FlatButton.Kind.Tab, "\uE7F4");
         readonly Panel card = new Panel { BackColor = Theme.Card, Visible = false };
         readonly Label heading = SwitchLabel(14, Theme.W.Bold);
         readonly Label nameLine = SwitchLabel(19, Theme.W.Bold);
         readonly Label portLine = SwitchLabel(24, Theme.W.Bold);
         readonly Label hint = SwitchLabel(11, Theme.W.Regular);
-        readonly FlatButton find = new FlatButton("Find switch", FlatButton.Kind.Primary);
+        readonly FlatButton find = new FlatButton("Find switch", FlatButton.Kind.Primary, "\uE72C") { Visible = false };
         readonly FlatButton blink = new FlatButton("Try blinking port", FlatButton.Kind.Secondary);
         readonly FlatButton copy = new FlatButton("Copy switch info", FlatButton.Kind.Secondary);
         readonly FlatButton more = new FlatButton("More details", FlatButton.Kind.Subtle);
@@ -49,8 +49,8 @@ namespace IPFinder
 
         void SetupSwitch()
         {
-            Controls.AddRange(new Control[] { deviceTab, switchTab, card });
-            card.Controls.AddRange(new Control[] { heading, nameLine, portLine, hint, details, more, find, copy, blink });
+            Controls.AddRange(new Control[] { deviceTab, switchTab, card, find });
+            card.Controls.AddRange(new Control[] { heading, nameLine, portLine, hint, details, more, copy, blink });
             card.Paint += (s,e) => DrawSwitchSteps(e.Graphics);
             deviceTab.Click += (s,e) => SelectMode(false);
             switchTab.Click += (s,e) => SelectMode(true);
@@ -73,14 +73,14 @@ namespace IPFinder
             }
             StopBlink();
             switchMode = useSwitch;
-            deviceTab.Style = useSwitch ? FlatButton.Kind.Subtle : FlatButton.Kind.Primary;
-            switchTab.Style = useSwitch ? FlatButton.Kind.Primary : FlatButton.Kind.Subtle;
-            deviceTab.Invalidate();
-            switchTab.Invalidate();
-            hero.Visible = !useSwitch;
-            card.Visible = useSwitch;
+            deviceTab.Style = useSwitch ? FlatButton.Kind.Tab : FlatButton.Kind.ActiveTab;
+            switchTab.Style = useSwitch ? FlatButton.Kind.ActiveTab : FlatButton.Kind.Tab;
+            searchBox.Visible = scanStatus.Visible = results.Visible = inspector.Visible = scan.Visible = !useSwitch;
+            card.Visible = find.Visible = useSwitch;
+            toast.Visible = false;
             cableId = null;
             RefreshAdapters();
+            DoLayout();
             UpdateAll();
         }
 
@@ -159,12 +159,6 @@ namespace IPFinder
             }
 
             bool looking = search != null, found = result != null;
-            string speed = up && a.Speed > 0 && a.Speed < 1000000000000L ?
-                "  ·  " + (a.Speed / 1000000) + " Mbps" : "";
-            bar.Btn.Visible = false;
-            bar.Spinning = looking;
-            bar.Line1 = up ? "Ethernet connected" + speed : "Cable disconnected";
-            bar.DotColor = !up ? Theme.Error : searched && !found ? Theme.Unidentified : Theme.Live;
             heading.ForeColor = !up || failed ? Theme.Error : found && result.IsBridge ? Theme.Live :
                 searched ? Theme.Unidentified : Theme.Ink;
             heading.Text = !up ? "Cable disconnected" : blinking ? "Trying to blink port" :
@@ -188,6 +182,7 @@ namespace IPFinder
             find.Text = looking ? "Stop" : searched || failed ? "Scan again" : "Find switch";
             find.Enabled = looking ? !cancel.IsCancellationRequested : up;
             find.Visible = !blinking;
+            find.Symbol = looking ? "\uE71A" : "\uE72C";
             more.Visible = copy.Visible = found && !blinking;
             more.Text = expanded ? "Hide details" : "More details";
             details.Visible = found && expanded && !blinking;
@@ -210,8 +205,7 @@ namespace IPFinder
             portLine.SetBounds(x, Theme.S(94), w, Theme.S(48));
             blink.SetBounds(x, bottom-row, w, row);
             int y = bottom-row-gap-row;
-            find.SetBounds(x, y, copy.Visible ? (w-gap)/2 : w, row);
-            copy.SetBounds(find.Right+gap, y, (w-gap)/2, row);
+            copy.SetBounds(x, y, w, row);
             more.SetBounds(x, Theme.S(145), w, Theme.S(38));
             int start = more.Visible ? more.Bottom+gap : result != null || blinking ? portLine.Bottom : nameLine.Top;
             hint.Visible = !details.Visible && !showSteps;

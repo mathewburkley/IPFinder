@@ -15,7 +15,7 @@ namespace IPFinder
         Device device;
         Cred login;
         string username, password;
-        int loginTop;
+        int loginTop, fieldsTop;
         public event Action<string, string> CopyRequested;
 
         public DeviceDetails()
@@ -71,7 +71,6 @@ namespace IPFinder
             copyUser.Visible = username != null;
             copyPass.Visible = password != null && !password.StartsWith("(");
             AccessibleName = d == null ? "No device selected" : DeviceGrid.ModelOf(d) + " " + d.PrimaryIp;
-            FitContent();
             Invalidate();
         }
 
@@ -93,7 +92,11 @@ namespace IPFinder
 
         public void FitContent()
         {
-            loginTop = Theme.S(108) + fields.Sum(pair => FieldHeight(pair.Value));
+            int fieldSpace = fields.Sum(pair => FieldHeight(pair.Value));
+            // Keep both copy buttons in view on short screens. The network fields
+            // move below the login and remain reachable by scrolling.
+            bool loginFirst = login != null && Theme.S(192) + fieldSpace > Parent.Height;
+            loginTop = loginFirst ? Theme.S(98) : Theme.S(108) + fieldSpace;
             int y = loginTop;
             if (device != null)
             {
@@ -103,7 +106,9 @@ namespace IPFinder
                 copyPass.SetBounds(Width - w, y + Theme.S(29), w, h);
                 if (username != null || password != null) y += Theme.S(59);
             }
-            Height = y + Gfx.WrapHeight(Note, Theme.F(9), Math.Max(1, Width)) + Theme.S(8);
+            int end = y + Gfx.WrapHeight(Note, Theme.F(9), Math.Max(1, Width)) + Theme.S(8);
+            fieldsTop = loginFirst ? end : Theme.S(108);
+            Height = loginFirst ? fieldsTop + fieldSpace : end;
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -131,7 +136,7 @@ namespace IPFinder
                 ip == null ? Theme.Muted : Theme.Accent, new Rectangle(Theme.S(12), Theme.S(55), Width - Theme.S(16), Theme.S(34)),
                 TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
 
-            int y = Theme.S(108);
+            int y = fieldsTop;
             using (var pen = new Pen(Theme.Border))
             {
                 foreach (var pair in fields)
@@ -144,6 +149,7 @@ namespace IPFinder
                     g.DrawLine(pen, 0, y - 1, Width, y - 1);
                 }
             }
+            y = loginTop;
             if (device != null)
             {
                 Gfx.Text(g, "DEFAULT LOGIN", Theme.F(8.5f, Theme.W.Semibold), Theme.Muted,

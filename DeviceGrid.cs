@@ -83,6 +83,7 @@ namespace IPFinder
             if (Columns[Maker].Visible == maker && Columns[Mac].Visible == mac) return;
             updating = true;
             if (CurrentCell != null) CurrentCell = Rows[CurrentCell.RowIndex].Cells[Model];
+            Columns[Ip].MinimumWidth = Theme.S(mac ? 124 : 140);
             Columns[Maker].Visible = maker;
             Columns[Mac].Visible = mac;
             foreach (DataGridViewRow row in Rows) row.Height = RowHeight();
@@ -203,7 +204,7 @@ namespace IPFinder
             var row = Rows[e.RowIndex];
             CurrentCell = row.Cells[e.ColumnIndex];
             var device = (Device)row.Tag;
-            var menu = new ContextMenuStrip { Renderer = new LightRenderer(), ShowImageMargin = false, Font = Theme.F(10) };
+            var menu = new ContextMenuStrip { Renderer = new MenuRenderer(), ShowImageMargin = false, Font = Theme.F(10) };
             foreach (int col in new[] { e.ColumnIndex, Ip, Mac, Model, Maker, Status }.Distinct())
             {
                 string label = Columns[col].HeaderText, value = ValueOf(device, col);
