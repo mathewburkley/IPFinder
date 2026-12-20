@@ -115,14 +115,23 @@ the table should show the new IP, with the old one under Other IPs.
 
 - In demo mode, the two Dahua cameras at 192.168.1.108 show **Duplicate IP** in red. Select one: the
   details name the other MAC and the Connect hint warns about it. Switch Light/Dark: the red follows.
-- **••• → Copy device list**, paste into Excel: one row per device, in IP order. **Save device list as
-  CSV…** and open the file in Excel.
 - Run a copy built with an older `Version` while online: **Version X available** appears at the top
   and opens the releases page. Offline, nothing appears and nothing slows down.
 - On a bench, Connect to a camera with HTTP turned off: the browser opens `https://`. A camera that
   serves both should still open `http://`.
 - On a bench, set a Hikvision or Dahua camera to a /26 (255.255.255.192) and Connect: the laptop
   gets an address inside that range with the same mask. Check Restore afterwards as usual.
+
+## 2.7 checks (export)
+
+- In demo mode, tick two rows. **Export** reads "Export 2 devices" and the heading box shows a dash.
+  Sort by IP: the ticks stay on the same devices. Press **Space** on a row to tick or untick it.
+- Click the heading box: every row shown is ticked. Click again: all cleared, and **Export all** returns.
+- Search so a ticked device is hidden, then export: the hidden ticked device is still in the list.
+- **Export → Copy to clipboard**, paste into Excel: one row per ticked device, in IP order.
+- **Save as CSV file** and open it in Excel. **Save as text file** and open it in Notepad: the columns
+  line up and empty values show "-".
+- **Scan again** clears every tick.
 
 For a quick fallback, close the test build with its **X** and allow restoration to finish before
 running the [2.0 release](https://github.com/mathewburkley/IPFinder/releases/tag/v2.0).

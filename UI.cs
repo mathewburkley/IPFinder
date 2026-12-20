@@ -269,6 +269,7 @@ namespace IPFinder
         readonly Label magnifier = new Label { Font = Theme.Icon, Text = "\uE721", TextAlign = ContentAlignment.MiddleCenter };
         readonly Label scanStatus = Caption(), count = Caption(), emptyTitle = Caption(13, Theme.W.Semibold), emptyHelp = Caption(10);
         readonly DeviceGrid grid = new DeviceGrid();
+        readonly FlatButton export = new FlatButton("Export all", FlatButton.Kind.Secondary, "\uEDE1") { Chevron = true, FontPt = 9f };
         readonly Panel detailsHost = new Panel { AutoScroll = true };
         readonly DeviceDetails info = new DeviceDetails();
         readonly FlatButton connect = new FlatButton("Connect & open web page", FlatButton.Kind.Primary, "\uE8A7");
@@ -309,7 +310,7 @@ namespace IPFinder
             Controls.AddRange(new Control[] { update, appearance, moreBtn, title, subtitle, adapter, scan,
                 searchBox, scanStatus, results, inspector, footer, toast });
             searchBox.Controls.AddRange(new Control[] { searchHint, filter, magnifier });
-            results.Controls.AddRange(new Control[] { emptyTitle, emptyHelp, grid, count });
+            results.Controls.AddRange(new Control[] { emptyTitle, emptyHelp, grid, count, export });
             inspector.Controls.AddRange(new Control[] { detailsHost, copyIp, connect, connectHint });
             detailsHost.Controls.Add(info);
             footer.Controls.AddRange(new Control[] { link, laptop, network, restore });
@@ -336,6 +337,9 @@ namespace IPFinder
             grid.DeviceChanged += ShowSelection;
             copyIp.Click += (s, e) => CopyText(grid.Selected?.PrimaryIp, "IP address");
             grid.CopyRequested += CopyText;
+            grid.TicksChanged += UpdateResults;
+            export.Click += (s, e) => ShowExportMenu();
+            tips.SetToolTip(export, "Tick devices to export only those. With nothing ticked, every device is exported.");
             info.CopyRequested += CopyText;
             connect.Click += (s, e) => OnConnect(grid.Selected);
             restore.Click += (s, e) => RestoreNetwork();
@@ -443,7 +447,9 @@ namespace IPFinder
                 int tableTop = searchBox.Bottom + Theme.S(10);
                 results.SetBounds(pad, tableTop, leftWidth, bottom - tableTop);
                 int inset = Theme.S(3);
-                count.SetBounds(Theme.S(12), results.Height - Theme.S(36), leftWidth - Theme.S(24), Theme.S(34));
+                int exportWidth = Theme.S(172);
+                export.SetBounds(leftWidth - Theme.S(8) - exportWidth, results.Height - Theme.S(35), exportWidth, Theme.S(30));
+                count.SetBounds(Theme.S(12), results.Height - Theme.S(36), export.Left - Theme.S(20), Theme.S(34));
                 grid.SetBounds(inset, inset, leftWidth - 2 * inset, count.Top - inset);
                 int middle = grid.Top + grid.ColumnHeadersHeight + (grid.Height - grid.ColumnHeadersHeight) / 2;
                 int helpWidth = Math.Min(Theme.S(480), leftWidth - Theme.S(40));
@@ -550,10 +556,6 @@ namespace IPFinder
             var menu = MenuRenderer.CreateMenu();
             var restore = new ToolStripMenuItem("Restore my network settings") { Enabled = NetConfig.Pending && !busyConnecting };
             restore.Click += (s, e) => RestoreNetwork();
-            var copyList = new ToolStripMenuItem("Copy device list") { Enabled = snapshot.Count > 0 };
-            copyList.Click += (s, e) => CopyText(DeviceList('\t'), "Device list");
-            var saveList = new ToolStripMenuItem("Save device list as CSV…") { Enabled = snapshot.Count > 0 };
-            saveList.Click += (s, e) => BeginInvoke(new Action(SaveDeviceList));
             var credsItem = new ToolStripMenuItem("Default logins (view / edit list)…");
             credsItem.Click += (s, e) => Creds.OpenFile();
             var logs = new ToolStripMenuItem("Open log folder");
@@ -561,24 +563,61 @@ namespace IPFinder
             var about = new ToolStripMenuItem("About IP Finder");
             about.Click += (s, e) => BeginInvoke(new Action(ShowAbout));
             menu.Items.Add(restore); menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add(copyList); menu.Items.Add(saveList); menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(credsItem); menu.Items.Add(logs); menu.Items.Add(new ToolStripSeparator()); menu.Items.Add(about);
             menu.Show(moreBtn, new Point(moreBtn.Width - Theme.S(230), moreBtn.Height + Theme.S(2)));
         }
 
-        // Every device found, in IP order, for as-builts and service tickets.
-        // Tabs (sep '\t') paste straight into Excel or a Word table. Commas (sep ',') make a CSV file.
-        string DeviceList(char sep)
+        // ---------------------------------------------------------- export
+        // Export the ticked devices, or every device when nothing is ticked.
+        List<Device> ExportDevices()
         {
-            var lines = new List<string> { ListRow(sep, "IP address", "MAC address", "Manufacturer", "Model", "Other IPs", "Status") };
-            var sorted = snapshot.OrderBy(d => d.PrimaryIp == null).ThenBy(d => d.PrimaryIp == null ? 0 : U.IpToUint(d.PrimaryIp));
+            var picked = grid.Ticked;
+            return picked.Count > 0 ? picked : snapshot;
+        }
+
+        static string DeviceCount(int n) { return n + (n == 1 ? " device" : " devices"); }
+
+        void ShowExportMenu()
+        {
+            var list = ExportDevices();
+            if (list.Count == 0) return;
+            var menu = MenuRenderer.CreateMenu();
+            menu.Items.Add("Copy to clipboard", null, (s, e) => CopyText(Delimited(ExportRows(list), '\t'), DeviceCount(list.Count)));
+            menu.Items.Add("Save as CSV file (Excel)…", null, (s, e) => BeginInvoke(new Action(() => SaveDeviceList(list, true))));
+            menu.Items.Add("Save as text file (Notepad)…", null, (s, e) => BeginInvoke(new Action(() => SaveDeviceList(list, false))));
+            menu.Show(export, new Point(0, 0), ToolStripDropDownDirection.AboveRight);
+        }
+
+        // A heading row, then one row per device in IP order, for as-builts and service tickets.
+        static List<string[]> ExportRows(List<Device> list)
+        {
+            var rows = new List<string[]> {
+                new[] { "IP address", "MAC address", "Manufacturer", "Model", "Subnet mask", "Gateway", "Other IPs", "Status" }
+            };
+            var sorted = list.OrderBy(d => d.PrimaryIp == null).ThenBy(d => d.PrimaryIp == null ? 0 : U.IpToUint(d.PrimaryIp));
             foreach (var d in sorted)
-                lines.Add(ListRow(sep, d.PrimaryIp ?? "", d.Mac ?? "", DeviceGrid.MakerOf(d), DeviceGrid.ModelOf(d),
-                                  string.Join(" ", d.OtherIps), DeviceGrid.StatusOf(d)));
+                rows.Add(new[] { d.PrimaryIp ?? "", d.Mac ?? "", DeviceGrid.MakerOf(d), DeviceGrid.ModelOf(d),
+                                 d.Mask ?? "", d.Gateway ?? "", string.Join(" ", d.OtherIps), DeviceGrid.StatusOf(d) });
+            return rows;
+        }
+
+        // Tabs (sep '\t') paste straight into Excel or a Word table. Commas (sep ',') make a CSV file.
+        static string Delimited(List<string[]> rows, char sep)
+        {
+            return string.Join("\r\n", rows.Select(r => ListRow(sep, r))) + "\r\n";
+        }
+
+        // For Notepad: pad each column with spaces so they line up. An empty value shows as "-".
+        static string TextTable(List<string[]> rows)
+        {
+            int columns = rows[0].Length;
+            var widths = Enumerable.Range(0, columns).Select(c => rows.Max(r => Math.Max(1, r[c].Length))).ToArray();
+            var lines = rows.Select(r => string.Join("   ",
+                r.Select((v, c) => (v.Length == 0 ? "-" : v).PadRight(widths[c]))).TrimEnd());
             return string.Join("\r\n", lines) + "\r\n";
         }
 
-        static string ListRow(char sep, params string[] values)
+        static string ListRow(char sep, string[] values)
         {
             return string.Join(sep.ToString(), values.Select(v =>
             {
@@ -591,19 +630,22 @@ namespace IPFinder
             }));
         }
 
-        void SaveDeviceList()
+        void SaveDeviceList(List<Device> list, bool csv)
         {
+            string extension = csv ? "csv" : "txt";
             using (var dialog = new SaveFileDialog {
-                Title = "Save device list", Filter = "CSV file (*.csv)|*.csv", DefaultExt = "csv",
-                FileName = "IP Finder devices " + DateTime.Now.ToString("yyyy-MM-dd HHmm") + ".csv"
+                Title = "Save device list", DefaultExt = extension,
+                Filter = csv ? "CSV file (*.csv)|*.csv" : "Text file (*.txt)|*.txt",
+                FileName = "IP Finder devices " + DateTime.Now.ToString("yyyy-MM-dd HHmm") + "." + extension
             })
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
                 try
                 {
-                    // UTF-8 with a byte order mark so Excel shows names with accents correctly.
-                    File.WriteAllText(dialog.FileName, DeviceList(','), new System.Text.UTF8Encoding(true));
-                    ShowToast("Device list saved", false);
+                    var rows = ExportRows(list);
+                    // UTF-8 with a byte order mark so Excel and Notepad show names with accents correctly.
+                    File.WriteAllText(dialog.FileName, csv ? Delimited(rows, ',') : TextTable(rows), new System.Text.UTF8Encoding(true));
+                    ShowToast(DeviceCount(list.Count) + " saved", false);
                 }
                 catch (Exception ex) { ShowToast("Couldn't save the list: " + ex.Message, true); }
             }
@@ -789,7 +831,10 @@ namespace IPFinder
             scanStatus.ForeColor = running ? Theme.Accent : Theme.Muted;
             scanStatus.Text = state == ScanState.Idle ? "Ready" : state == ScanState.Stopping ? "Stopping…" :
                 running ? "Scanning   " + elapsed.ToString(@"m\:ss") : "●   Scan finished";
-            string total = snapshot.Count + (snapshot.Count == 1 ? " device" : " devices");
+            int ticks = grid.Ticked.Count;
+            export.Text = ticks == 0 ? "Export all" : "Export " + DeviceCount(ticks);
+            export.Enabled = snapshot.Count > 0;
+            string total = DeviceCount(snapshot.Count);
             count.Text = filter.Text.Trim().Length == 0 ? total + " found" : grid.Rows.Count + " of " + total + " shown";
             bool empty = grid.Rows.Count == 0;
             emptyTitle.Visible = emptyHelp.Visible = empty;

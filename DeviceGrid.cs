@@ -9,7 +9,11 @@ namespace IPFinder
     // The grid shows a filtered view of the scanner's snapshot. It never edits that snapshot.
     class DeviceGrid : DataGridView
     {
-        const int Model = 0, Ip = 1, Maker = 2, Mac = 3, Status = 4;
+        const int Model = 0, Ip = 1, Maker = 2, Mac = 3, Status = 4, Tick = 5;
+        // Ticked devices for Export, remembered by device key (like the selection) so a tick
+        // stays with its device when rows re-sort or move.
+        readonly HashSet<string> ticked = new HashSet<string>();
+        public event Action TicksChanged;
         int sortBy = -1;
         bool descending, updating;
         string selectedKey;
@@ -39,13 +43,21 @@ namespace IPFinder
             AddColumn("Manufacturer", 17, 107);
             AddColumn("MAC address", 23, 155);
             AddColumn("Status", 21, 134);
+            // The tick box column is added last so the other column numbers stay the same,
+            // then moved to the left edge.
+            Columns.Add(new DataGridViewTextBoxColumn {
+                HeaderText = "", Width = Theme.S(40), Resizable = DataGridViewTriState.False,
+                AutoSizeMode = DataGridViewAutoSizeColumnMode.None, SortMode = DataGridViewColumnSortMode.NotSortable
+            });
+            Columns[Tick].DisplayIndex = 0;
             Columns[Ip].DefaultCellStyle.Font = Columns[Mac].DefaultCellStyle.Font = Theme.F(10, monospace: true);
             Columns[Status].DefaultCellStyle.Padding = new Padding(Theme.S(21), 0, 0, 0);
             Columns[Status].DefaultCellStyle.Font = Theme.F(9);
             ApplyTheme();
             Resize += (s, e) => FitColumns();
             ColumnHeaderMouseClick += (s, e) => {
-                if (e.Button == MouseButtons.Left && e.ColumnIndex >= 0) SortOn(e.ColumnIndex);
+                if (e.Button != MouseButtons.Left || e.ColumnIndex < 0) return;
+                if (e.ColumnIndex == Tick) TickAllShown(); else SortOn(e.ColumnIndex);
             };
         }
 
@@ -79,7 +91,7 @@ namespace IPFinder
         void FitColumns()
         {
             if (Width == 0) return;
-            bool maker = Width >= Theme.S(690), mac = Width >= Theme.S(550);
+            bool maker = Width >= Theme.S(730), mac = Width >= Theme.S(590);
             if (Columns[Maker].Visible == maker && Columns[Mac].Visible == mac) return;
             updating = true;
             if (CurrentCell != null) CurrentCell = Rows[CurrentCell.RowIndex].Cells[Model];
@@ -133,20 +145,60 @@ namespace IPFinder
             RefreshRows(devices, filter);
         }
 
+        // An IP-only reply can later merge into a row with a MAC. Follow it only
+        // when that address now belongs to exactly one device.
+        string Follow(string key)
+        {
+            if (key == null || !key.StartsWith("ip:")) return key;
+            var matches = devices.Where(d => d.IpSeen.ContainsKey(key.Substring(3))).ToList();
+            return matches.Count == 1 ? matches[0].Key : key;
+        }
+
+        // The ticked devices, including any the search is hiding.
+        public List<Device> Ticked { get { return devices.Where(d => ticked.Contains(d.Key)).ToList(); } }
+
+        List<string> ShownKeys() { return Rows.Cast<DataGridViewRow>().Select(r => ((Device)r.Tag).Key).ToList(); }
+
+        void ToggleTick(Device d)
+        {
+            if (!ticked.Remove(d.Key)) ticked.Add(d.Key);
+            InvalidateColumn(Tick);
+            TicksChanged?.Invoke();
+        }
+
+        // The heading's box ticks every row on screen, or clears them when they're all ticked already.
+        void TickAllShown()
+        {
+            var shown = ShownKeys();
+            if (shown.Count == 0) return;
+            bool all = shown.All(ticked.Contains);
+            foreach (var key in shown) { if (all) ticked.Remove(key); else ticked.Add(key); }
+            InvalidateColumn(Tick);
+            TicksChanged?.Invoke();
+        }
+
+        // Space ticks or unticks the highlighted row, so the keyboard works too.
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Space && e.Modifiers == Keys.None && Selected != null)
+            {
+                ToggleTick(Selected);
+                e.Handled = true;
+                return;
+            }
+            base.OnKeyDown(e);
+        }
+
         public void RefreshRows(List<Device> snapshot, string query)
         {
             devices = snapshot;
             filter = query.Trim();
-            if (devices.Count == 0) selectedKey = null;
+            if (devices.Count == 0) { selectedKey = null; ticked.Clear(); }   // a new scan starts with nothing ticked
             if (selectedKey == null && devices.Count > 0) selectedKey = devices[0].Key;
-
-            // An IP-only reply can later merge into a row with a MAC. Follow it only
-            // when that address now belongs to exactly one device.
-            if (selectedKey != null && selectedKey.StartsWith("ip:"))
-            {
-                var matches = devices.Where(d => d.IpSeen.ContainsKey(selectedKey.Substring(3))).ToList();
-                if (matches.Count == 1) selectedKey = matches[0].Key;
-            }
+            selectedKey = Follow(selectedKey);
+            var followed = ticked.Select(Follow).ToList();
+            ticked.Clear();
+            ticked.UnionWith(followed);
 
             var visible = devices.Where(d => Matches(d, filter));
             if (sortBy == Ip)
@@ -186,6 +238,9 @@ namespace IPFinder
                 Selected = selected < 0 ? null : (Device)Rows[selected].Tag;
             }
             finally { updating = false; }
+            // The grid only redraws a cell when its text changes, and tick cells have no text.
+            // Redraw them so each tick moves with its device when rows re-sort.
+            InvalidateColumn(Tick);
             DeviceChanged?.Invoke();
         }
 
@@ -201,12 +256,13 @@ namespace IPFinder
         protected override void OnCellMouseDown(DataGridViewCellMouseEventArgs e)
         {
             base.OnCellMouseDown(e);
+            if (e.Button == MouseButtons.Left && e.RowIndex >= 0 && e.ColumnIndex == Tick) ToggleTick((Device)Rows[e.RowIndex].Tag);
             if (e.Button != MouseButtons.Right || e.RowIndex < 0 || e.ColumnIndex < 0) return;
             var row = Rows[e.RowIndex];
             CurrentCell = row.Cells[e.ColumnIndex];
             var device = (Device)row.Tag;
             var menu = MenuRenderer.CreateMenu();
-            foreach (int col in new[] { e.ColumnIndex, Ip, Mac, Model, Maker, Status }.Distinct())
+            foreach (int col in new[] { e.ColumnIndex, Ip, Mac, Model, Maker, Status }.Where(c => c != Tick).Distinct())
             {
                 string label = Columns[col].HeaderText, value = ValueOf(device, col);
                 if (value != null) menu.Items.Add("Copy " + label, null, (s, args) => CopyRequested?.Invoke(value, label));
@@ -228,6 +284,7 @@ namespace IPFinder
         protected override void OnCellPainting(DataGridViewCellPaintingEventArgs e)
         {
             base.OnCellPainting(e);
+            if (e.ColumnIndex == Tick) { PaintTick(e); return; }
             if (e.RowIndex < 0 || e.ColumnIndex < 0) return;
             var rect = e.CellBounds;
             var g = e.Graphics;
@@ -246,9 +303,6 @@ namespace IPFinder
                 Gfx.Text(g, (string)other.Value, Theme.F(8.5f, monospace: col == Ip), Theme.Muted, rect, flags);
             }
             else e.Paint(e.ClipBounds, DataGridViewPaintParts.All);
-            if (col == Model && selected)
-                using (var brush = new SolidBrush(Theme.Accent))
-                    g.FillRectangle(brush, e.CellBounds.Left, e.CellBounds.Top, Theme.S(3), e.CellBounds.Height);
             if (col == Status)
             {
                 var device = (Device)Rows[e.RowIndex].Tag;
@@ -256,6 +310,38 @@ namespace IPFinder
                 Gfx.Hq(g);
                 Gfx.Dot(g, dot, rect.Left + Theme.S(12), rect.Top + rect.Height / 2, Theme.S(6));
             }
+            e.Handled = true;
+        }
+
+        // Draws a tick box in our own colours. The heading's box shows a dash when only some rows are ticked.
+        void PaintTick(DataGridViewCellPaintingEventArgs e)
+        {
+            var g = e.Graphics;
+            e.PaintBackground(e.ClipBounds, e.RowIndex >= 0);
+            bool on, some = false;
+            if (e.RowIndex < 0)
+            {
+                var shown = ShownKeys();
+                on = shown.Count > 0 && shown.All(ticked.Contains);
+                some = !on && shown.Any(ticked.Contains);
+            }
+            else on = ticked.Contains(((Device)Rows[e.RowIndex].Tag).Key);
+
+            int size = Theme.S(16);
+            var box = new Rectangle(e.CellBounds.Left + (e.CellBounds.Width - size) / 2,
+                                    e.CellBounds.Top + (e.CellBounds.Height - size) / 2, size, size);
+            Gfx.Hq(g);
+            if (on || some)
+            {
+                Gfx.FillRound(g, Theme.Primary, box, Theme.S(3));
+                Gfx.TextCenter(g, on ? "\uE73E" : "\uE738", Theme.Icon, Theme.OnPrimary, box);   // check mark / dash
+            }
+            else Gfx.StrokeRound(g, Theme.Muted, box, Theme.S(3), 1.5f * Theme.Scale);
+
+            // The highlighted row's accent bar sits on the far left, which is now this column.
+            if (e.RowIndex >= 0 && (e.State & DataGridViewElementStates.Selected) != 0)
+                using (var brush = new SolidBrush(Theme.Accent))
+                    g.FillRectangle(brush, e.CellBounds.Left, e.CellBounds.Top, Theme.S(3), e.CellBounds.Height);
             e.Handled = true;
         }
     }
