@@ -356,10 +356,7 @@ namespace IPFinder
             subtitle.ForeColor = searchHint.ForeColor = magnifier.ForeColor = emptyHelp.ForeColor = count.ForeColor = connectHint.ForeColor = Theme.Muted;
             inspector.BackColor = detailsHost.BackColor = info.BackColor = results.BackColor = searchBox.BackColor = filter.BackColor = Theme.Card;
             grid.ApplyTheme();
-            card.BackColor = details.BackColor = Theme.Card;
-            details.ForeColor = nameLine.ForeColor = Theme.Ink;
-            hint.ForeColor = Theme.Muted;
-            portLine.ForeColor = Theme.Accent;
+            ApplySwitchTheme();
             UpdateAll();
             Invalidate(true);
         }
