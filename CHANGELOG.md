@@ -3,6 +3,11 @@
 What changed in each version of IP Finder. Newest first.
 Download the latest version: https://github.com/mathewburkley/IPFinder/releases/latest
 
+## 2.5 (2026-12-20)
+
+### Fixed
+- When you change a device's IP during a scan, IP Finder now shows the new IP within about 10 seconds, even if the device doesn't announce the change.
+
 ## 2.4 (2026-12-20)
 
 ### Fixed
