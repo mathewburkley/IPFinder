@@ -3,6 +3,16 @@
 What changed in each version of IP Finder. Newest first.
 Download the latest version: https://github.com/mathewburkley/IPFinder/releases/latest
 
+## 2.7 (2026-12-20)
+
+### Added
+- Each device in the table has a tick box. Tick the ones you need, or use the box in the heading to tick them all. Space ticks the highlighted row.
+- The new Export button below the table copies the ticked devices to the clipboard, or saves them as a CSV file (Excel) or a lined-up text file (Notepad). With nothing ticked it exports every device.
+- Exports now include each device's subnet mask and gateway when the device reports them.
+
+### Changed
+- Copy device list and Save device list as CSV moved from the ••• menu to the Export button.
+
 ## 2.6 (2026-12-20)
 
 ### Added
