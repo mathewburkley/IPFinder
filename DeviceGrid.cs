@@ -13,6 +13,7 @@ namespace IPFinder
         // Ticked devices for Export, remembered by device key (like the selection) so a tick
         // stays with its device when rows re-sort or move.
         readonly HashSet<string> ticked = new HashSet<string>();
+        public bool NeedsRetick { get; private set; }
         public event Action TicksChanged;
         int sortBy = -1;
         bool descending, updating;
@@ -150,17 +151,25 @@ namespace IPFinder
         string Follow(string key)
         {
             if (key == null || !key.StartsWith("ip:")) return key;
-            var matches = devices.Where(d => d.IpSeen.ContainsKey(key.Substring(3))).ToList();
-            return matches.Count == 1 ? matches[0].Key : key;
+            string ip = key.Substring(3);
+            var matches = devices.Where(d => d.IpSeen.ContainsKey(ip)).Take(2).ToList();
+            return matches.Count == 1 ? matches[0].Key : null;
         }
 
-        // The ticked devices, including any the search is hiding.
-        public List<Device> Ticked { get { return devices.Where(d => ticked.Contains(d.Key)).ToList(); } }
+        public int TickCount => ticked.Count;
+
+        // Include hidden ticks. Losing a tick during discovery must never mean "export all".
+        public List<Device> ExportDevices()
+        {
+            if (NeedsRetick) return new List<Device>();
+            return ticked.Count == 0 ? devices : devices.Where(d => ticked.Contains(d.Key)).ToList();
+        }
 
         List<string> ShownKeys() { return Rows.Cast<DataGridViewRow>().Select(r => ((Device)r.Tag).Key).ToList(); }
 
         void ToggleTick(Device d)
         {
+            NeedsRetick = false;
             if (!ticked.Remove(d.Key)) ticked.Add(d.Key);
             InvalidateColumn(Tick);
             TicksChanged?.Invoke();
@@ -171,6 +180,7 @@ namespace IPFinder
         {
             var shown = ShownKeys();
             if (shown.Count == 0) return;
+            NeedsRetick = false;
             bool all = shown.All(ticked.Contains);
             foreach (var key in shown) { if (all) ticked.Remove(key); else ticked.Add(key); }
             InvalidateColumn(Tick);
@@ -193,12 +203,17 @@ namespace IPFinder
         {
             devices = snapshot;
             filter = query.Trim();
-            if (devices.Count == 0) { selectedKey = null; ticked.Clear(); }   // a new scan starts with nothing ticked
+            if (devices.Count == 0) { selectedKey = null; ticked.Clear(); NeedsRetick = false; }
             if (selectedKey == null && devices.Count > 0) selectedKey = devices[0].Key;
-            selectedKey = Follow(selectedKey);
-            var followed = ticked.Select(Follow).ToList();
-            ticked.Clear();
-            ticked.UnionWith(followed);
+            selectedKey = Follow(selectedKey) ?? selectedKey;
+            foreach (var key in ticked.Where(k => k.StartsWith("ip:")).ToList())
+            {
+                var next = Follow(key);
+                if (next == key) continue;
+                ticked.Remove(key);
+                if (next == null) NeedsRetick = true;
+                else ticked.Add(next);
+            }
 
             var visible = devices.Where(d => Matches(d, filter));
             if (sortBy == Ip)

@@ -568,18 +568,16 @@ namespace IPFinder
         }
 
         // ---------------------------------------------------------- export
-        // Export the ticked devices, or every device when nothing is ticked.
-        List<Device> ExportDevices()
-        {
-            var picked = grid.Ticked;
-            return picked.Count > 0 ? picked : snapshot;
-        }
-
         static string DeviceCount(int n) { return n + (n == 1 ? " device" : " devices"); }
 
         void ShowExportMenu()
         {
-            var list = ExportDevices();
+            if (grid.NeedsRetick)
+            {
+                ShowToast("A ticked IP no longer identifies one device. Tick the devices you want to export again.", true);
+                return;
+            }
+            var list = grid.ExportDevices();
             if (list.Count == 0) return;
             var menu = MenuRenderer.CreateMenu();
             menu.Items.Add("Copy to clipboard", null, (s, e) => CopyText(Delimited(ExportRows(list), '\t'), DeviceCount(list.Count)));
@@ -830,8 +828,8 @@ namespace IPFinder
             scanStatus.ForeColor = running ? Theme.Accent : Theme.Muted;
             scanStatus.Text = state == ScanState.Idle ? "Ready" : state == ScanState.Stopping ? "Stopping…" :
                 running ? "Scanning   " + elapsed.ToString(@"m\:ss") : "●   Scan finished";
-            int ticks = grid.Ticked.Count;
-            export.Text = ticks == 0 ? "Export all" : "Export " + DeviceCount(ticks);
+            int ticks = grid.TickCount;
+            export.Text = grid.NeedsRetick ? "Review ticks" : ticks == 0 ? "Export all" : "Export " + DeviceCount(ticks);
             export.Enabled = snapshot.Count > 0;
             string total = DeviceCount(snapshot.Count);
             count.Text = filter.Text.Trim().Length == 0 ? total + " found" : grid.Rows.Count + " of " + total + " shown";
