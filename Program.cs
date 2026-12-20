@@ -10,7 +10,7 @@ namespace IPFinder
 {
     static class Program
     {
-        public const string Version = "2.2";   // bump on every push, and add a CHANGELOG.md section (see AGENTS.md)
+        public const string Version = "2.3";   // bump on every push, and add a CHANGELOG.md section (see AGENTS.md)
 
         // This version's notes from CHANGELOG.md (embedded in the .exe), for Help → About.
         public static string WhatsNew()
@@ -24,10 +24,13 @@ namespace IPFinder
                     var section = lines.SkipWhile(l => !l.StartsWith("## " + Version + " "))   // find "## 1.1 (date)"
                                        .Skip(1)
                                        .TakeWhile(l => !l.StartsWith("## "))                  // stop at the next version
-                                       .Where(l => l.Trim().Length > 0)
-                                       .Select(l => l.StartsWith("### ") ? "\n" + l.Substring(4) + ":"      // "### Fixed" -> "Fixed:"
-                                                  : l.StartsWith("- ") ? "• " + l.Substring(2) : l);     // "- x" -> "• x"
-                    return string.Join("\n", section).Trim();
+                                       .Where(l => l.Trim().Length > 0).ToList();
+                    // A single group needs only the dialog's "What's new" heading.
+                    bool grouped = section.Count(l => l.StartsWith("### ")) > 1;
+                    var notes = section.Where(l => grouped || !l.StartsWith("### "))
+                                       .Select(l => l.StartsWith("### ") ? "\n" + l.Substring(4)
+                                                  : l.StartsWith("- ") ? "• " + l.Substring(2) : l);
+                    return string.Join("\n", notes).Trim();
                 }
             }
             catch { return ""; }

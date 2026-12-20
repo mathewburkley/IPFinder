@@ -74,6 +74,8 @@ tracing and port blinking. Both tabs share one adapter selector and Restore butt
   highlighted device. Clear the search and check that the previous selection returns.
 - Click **Light** in the appearance menu, then reopen it and choose **Dark**. Test the actual
   menu clicks so a crash while closing a menu gets caught. Restart to check the saved choice.
+- Open **More → About IP Finder** in each theme. Check the version and release notes, then
+  close with **OK** or **Esc**. Compare the window and taskbar icons with the file in Explorer.
 - Try a maximized window and a small window. Check login notes, copy buttons, long model names
   and the status bar.
 - Simulate Connect, stop scanning and switch tabs. Restore should still be available. Also close

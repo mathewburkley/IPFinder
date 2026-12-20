@@ -34,6 +34,15 @@ namespace IPFinder
         public static Color Error => PickColor(0xa32319, 0xff998f);
         public static readonly Font Icon = new Font("Segoe MDL2 Assets", 10f);
 
+        [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int val, int size);
+
+        public static void ApplyTitleBar(Form window)
+        {
+            if (!window.IsHandleCreated) return;
+            int dark = Dark ? 1 : 0;
+            try { DwmSetWindowAttribute(window.Handle, 20, ref dark, sizeof(int)); } catch { }
+        }
+
         static string FileName => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                                                "IPFinder", "appearance.txt");
 
@@ -232,8 +241,6 @@ namespace IPFinder
 
     partial class MainForm : Form
     {
-        [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int val, int size);
-
         enum ScanState { Idle, Scanning, Stopping, Done }
 
         readonly bool demo;
@@ -345,11 +352,7 @@ namespace IPFinder
 
         void ApplyTheme()
         {
-            if (IsHandleCreated)
-            {
-                int dark = Theme.Dark ? 1 : 0;
-                try { DwmSetWindowAttribute(Handle, 20, ref dark, sizeof(int)); } catch { }
-            }
+            Theme.ApplyTitleBar(this);
             BackColor = Theme.Bg;
             appearance.Text = Theme.Dark ? "Dark" : "Light";
             appearance.Symbol = Theme.Dark ? "\uE708" : "\uE706";
@@ -526,19 +529,84 @@ namespace IPFinder
             var logs = new ToolStripMenuItem("Open log folder");
             logs.Click += (s, e) => { try { Process.Start("explorer.exe", "\"" + Log.Dir + "\""); } catch { } };
             var about = new ToolStripMenuItem("About IP Finder");
-            about.Click += (s, e) =>
-            {
-                var news = Program.WhatsNew();
-                MessageBox.Show(this,
-                    "IP Finder " + Program.Version + "\n\nFinds the IP address of a camera, panel or controller plugged into this laptop. You don't need to change any network settings.\n\n" +
-                    "It listens for the device's own announcements (ARP, DHCP, ONVIF, mDNS, UPnP, LLDP) using Windows' built-in packet monitor, and checks common factory-default addresses." +
-                    (news.Length > 0 ? "\n\nWhat's new in " + Program.Version + ":\n" + news : ""),
-                    "About IP Finder", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            };
+            about.Click += (s, e) => BeginInvoke(new Action(ShowAbout));
             menu.Items.Add(restore); menu.Items.Add(credsItem); menu.Items.Add(logs); menu.Items.Add(new ToolStripSeparator()); menu.Items.Add(about);
             menu.Show(moreBtn, new Point(moreBtn.Width - Theme.S(230), moreBtn.Height + Theme.S(2)));
         }
 
+        void ShowAbout()
+        {
+            using (var logo = Icon.ToBitmap())
+            using (var dialog = new Form {
+                Text = "About IP Finder", Icon = Icon, StartPosition = FormStartPosition.CenterParent,
+                FormBorderStyle = FormBorderStyle.FixedDialog, AutoScaleMode = AutoScaleMode.None,
+                MaximizeBox = false, MinimizeBox = false, ShowInTaskbar = false, KeyPreview = true,
+                BackColor = Theme.Card, ForeColor = Theme.Ink
+            })
+            {
+                dialog.HandleCreated += (s, e) => Theme.ApplyTitleBar(dialog);
+                var area = Screen.FromControl(this).WorkingArea;
+                int pad = Theme.S(22), width = Math.Min(Theme.S(500), area.Width - 2 * pad);
+                int iconSize = Theme.S(32);
+                var mark = new PictureBox { Image = logo, SizeMode = PictureBoxSizeMode.Zoom };
+                mark.SetBounds(pad, pad, iconSize, iconSize);
+                var name = Caption(16, Theme.W.Bold);
+                name.Text = "IP Finder";
+                name.SetBounds(mark.Right + Theme.S(12), pad, Theme.S(130), iconSize);
+                var version = Caption(10, Theme.W.Semibold);
+                version.Text = "Version " + Program.Version;
+                version.ForeColor = Theme.Muted;
+                version.TextAlign = ContentAlignment.MiddleRight;
+                version.SetBounds(name.Right, pad, width - name.Right - pad, iconSize);
+
+                // Keep OK visible even if a future release has a long list of changes.
+                var body = new Panel { AutoScroll = true, Left = pad, Top = mark.Bottom + Theme.S(16), Width = width - pad };
+                int y = 0;
+                void AddText(string text, Font font, Color color)
+                {
+                    var label = new Label {
+                        Text = text, Font = font, ForeColor = color, UseMnemonic = false, AutoSize = true,
+                        MaximumSize = new Size(width - 2 * pad, 0), Top = y
+                    };
+                    body.Controls.Add(label);
+                    y = label.Bottom;
+                }
+
+                const string description =
+                    "Find a camera, panel or controller on your wired connection, or trace a cable to its switch port. " +
+                    "Discovery leaves your laptop's IP settings alone.\n\n" +
+                    "IP Finder uses the Windows packet monitor to listen for ARP, DHCP, ONVIF, mDNS, UPnP and LLDP " +
+                    "announcements. It also checks common factory-default addresses.";
+                AddText(description, Theme.F(10), Theme.Ink);
+                string news = Program.WhatsNew();
+                if (news.Length > 0)
+                {
+                    y += Theme.S(18);
+                    AddText("What's new", Theme.F(11, Theme.W.Semibold), Theme.Accent);
+                    y += Theme.S(5);
+                    AddText(news, Theme.F(10), Theme.Ink);
+                }
+
+                var footer = new Panel { BackColor = Theme.Bg, Height = Theme.S(62), Width = width };
+                body.Height = Math.Min(y, area.Height - Theme.S(80) - body.Top - pad - footer.Height);
+                footer.Top = body.Bottom + pad;
+                var ok = new FlatButton("OK", FlatButton.Kind.Primary) { DialogResult = DialogResult.OK };
+                ok.SetBounds(width - pad - Theme.S(88), Theme.S(14), Theme.S(88), Theme.S(34));
+                footer.Controls.Add(ok);
+                dialog.ClientSize = new Size(width, footer.Bottom);
+                dialog.Controls.AddRange(new Control[] { mark, name, version, body, footer });
+                dialog.AcceptButton = dialog.CancelButton = ok;
+                // Keep the standard Windows message box's Ctrl+C shortcut.
+                dialog.KeyDown += (s, e) => {
+                    if (e.KeyData == (Keys.Control | Keys.C))
+                    {
+                        CopyText("IP Finder " + Program.Version + "\n\n" + description + "\n\n" + news, "About IP Finder");
+                        e.SuppressKeyPress = true;
+                    }
+                };
+                dialog.ShowDialog(this);
+            }
+        }
 
         // ---------------------------------------------------------- scanning
         void StartScan()

@@ -3,6 +3,12 @@
 What changed in each version of IP Finder. Newest first.
 Download the latest version: https://github.com/mathewburkley/IPFinder/releases/latest
 
+## 2.3 (2026-12-19)
+
+### Changed
+- The file, taskbar and app window share a new teal target icon.
+- About IP Finder now follows your Dark or Light setting.
+
 ## 2.2 (2026-12-19)
 
 ### Fixed
