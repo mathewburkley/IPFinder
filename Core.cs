@@ -1917,32 +1917,39 @@ namespace IPFinder
             return U.UintToIp(m);   // rebuilt from the number, so netsh only ever sees digits and dots
         }
 
-        // Pick a free address next to the device, inside its range (deviceIp + mask).
-        public static string PickIp(string deviceIp, string mask, AdapterInfo a, ICollection<string> avoid)
+        // Prefer nearby addresses in case we only know the default mask. If those
+        // are busy, work back from the last usable address in the actual subnet.
+        public static IEnumerable<string> LaptopAddresses(string deviceIp, string mask, ICollection<string> avoid)
         {
             uint d = U.IpToUint(deviceIp), block = d & 0xFFFFFFF8;
             uint m = U.IpToUint(mask), net = d & m, broadcast = net | ~m;
-            var cands = new List<uint>();
+            var preferred = new List<uint>();
             for (int k = 1; k < 8; k++)
             {
                 foreach (int s in new[] { k, -k })
                 {
                     long c = (long)d + s;
-                    if (c > block && c < block + 7 && c != d) cands.Add((uint)c);
+                    if (c > block && c < block + 7) preferred.Add((uint)c);
                 }
             }
-            for (uint h = 200; h < 250; h++) cands.Add((d & 0xFFFFFF00) | h);
-            // Keep addresses inside the device's range. Skip its first (network) and last (broadcast) address.
-            cands = cands.Distinct().Where(c => (c & m) == net && c != net && c != broadcast && !avoid.Contains(U.UintToIp(c))).ToList();
+            for (uint h = 200; h < 250; h++) preferred.Add((d & 0xFFFFFF00) | h);
+            var rest = Enumerable.Range(1, (int)(broadcast - net) - 1).Select(h => broadcast - (uint)h);
+            var reserved = new HashSet<string>(avoid);
+            return preferred.Concat(rest).Where(c => c > net && c < broadcast && c != d)
+                            .Distinct().Select(U.UintToIp).Where(ip => !reserved.Contains(ip));
+        }
 
-            // A busy address answers ARP in milliseconds; only a free one waits for the timeout,
-            // so checking up to 20 candidates costs little.
-            foreach (var c in cands.Take(20))
+        public static string PickIp(string deviceIp, string mask, AdapterInfo a, ICollection<string> avoid)
+        {
+            // Stop at the first free address. Bound the wait if everything answers (proxy ARP).
+            var timer = Stopwatch.StartNew();
+            foreach (var ip in LaptopAddresses(deviceIp, mask, avoid))
             {
-                var ip = U.UintToIp(c);
+                if (timer.Elapsed.TotalSeconds >= 20) throw new TimeoutException("Timed out looking for a free laptop IP near " + deviceIp);
                 bool route = a.Index >= 0 && Routes.Add(ip + "/32", a.Index);
-                string mac = Arp.Resolve(ip, a.Ipv4);
-                if (route) Routes.Delete(ip + "/32", a.Index);
+                string mac;
+                try { mac = Arp.Resolve(ip, a.Ipv4); }
+                finally { if (route) Routes.Delete(ip + "/32", a.Index); }
                 if (mac == null) return ip;
                 Log.Write("candidate " + ip + " in use by " + mac);
             }
