@@ -372,14 +372,15 @@ namespace IPFinder
             else if (PrimaryIp == null) SetPrimary(ip, sent, now);
             else if (U.IsLinkLocal(ip) != U.IsLinkLocal(PrimaryIp))
             {
-                if (!U.IsLinkLocal(ip)) SetPrimary(ip, sent, now);
+                // Prefer a normal IP over link-local, unless the device explicitly announced a fallback to link-local.
+                if (!U.IsLinkLocal(ip) || announced) SetPrimary(ip, sent, now);
             }
             else if (sent)
             {
                 if (announced || !primarySent || (now - primaryHeard).TotalSeconds >= QuietSeconds)
                     SetPrimary(ip, true, now);
-                // A late packet from the previous address shouldn't undo a fresh announcement.
-                else if (method != "ip" || ip != previousIp) pendingIp = ip;
+                // A late packet from the previous address shouldn't undo a fresh change.
+                else if (ip != previousIp) pendingIp = ip;
             }
 
             IpSeen[ip] = now;
@@ -839,6 +840,7 @@ namespace IPFinder
         {
             if (f.Length < o + 20 || (f[o] >> 4) != 4) return;
             int ihl = (f[o] & 0xF) * 4;
+            if (ihl < 20 || f.Length < o + ihl) return;
             int total = U.BE16(f, o + 2);
             int proto = f[o + 9];
             string sip = U.Ip(f, o + 12);
@@ -887,6 +889,9 @@ namespace IPFinder
                 string ip, mask, gw, model, mac;
                 if (VendorDiscovery(Encoding.UTF8.GetString(f, p, plen), out ip, out mask, out gw, out model, out mac))
                 {
+                    // If the reply names a different MAC than the Ethernet sender, a router forwarded it.
+                    var claimed = U.NormMac(mac);
+                    if (claimed.Length == 17 && claimed != src) return;
                     t.NetInfo(src, ip, mask, gw);
                     if (model != null) t.Name(src, model);
                 }
