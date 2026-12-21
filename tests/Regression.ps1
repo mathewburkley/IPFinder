@@ -47,6 +47,8 @@ $bench.Observe($first, '198.51.100.11', 'arp')
 $bench.Observe($second, '192.0.2.20', 'arp')
 $bench.Observe($second, '192.0.2.21', 'ip')
 $bench.Observe($second, '192.0.2.20', 'arp')
+# Late ARP from the previous address after an announcement should not flip it back after 10 quiet seconds.
+$table.Observe($devices[3].Mac, '198.51.100.80', 'arp')
 [int]$version = -1
 $before = $bench.SnapshotIfChanged([ref]$version)
 Assert-Result ($before[0].PrimaryIp -eq '192.0.2.10') 'Wait while old address is active'
@@ -55,7 +57,7 @@ $after = $bench.SnapshotIfChanged([ref]$version)
 Assert-Result ($after[0].PrimaryIp -eq '198.51.100.11' -and $after[0].OtherIps[0] -eq '192.0.2.10') 'One packet and ten quiet seconds'
 Assert-Result (!$after[0].Mask -and !$after[0].Gateway) 'Old network settings cleared'
 Assert-Result ($after[1].PrimaryIp -eq '192.0.2.20') 'Active original IP cancels a pending change'
-Assert-Result ($table.Snapshot()[3].PrimaryIp -eq '198.51.100.81') 'Late traffic cannot undo an announcement'
+Assert-Result ($table.Snapshot()[3].PrimaryIp -eq '198.51.100.81') 'Late traffic and ARP cannot undo an announcement'
 $analyzer::Frame($forwarded, $switch, $null)
 $device = $switch.Snapshot()[0]
 Assert-Result ($device.PrimaryIp -eq '192.0.2.1' -and !$device.OtherIps.Count) 'Quiet router keeps its address'
@@ -102,3 +104,55 @@ try {
     Assert-Result ($rows.Count -eq 2 -and $rows[1].Length -eq 8 -and $rows[1][3] -eq 'Workshop Entrance Camera') 'One clean model field for all formats'
 }
 finally { $grid.Dispose() }
+
+# Link-local fallback: announced fallback moves to 169.254.x.x, while unannounced alias traffic does not.
+$ll = New-TestTable
+$ll.Observe($first, '192.0.2.50', 'arp')
+$ll.Observe($first, '169.254.22.7', 'announce')
+$ll.Observe($second, '192.0.2.51', 'arp')
+$ll.Observe($second, '169.254.22.8', 'ip')
+$llDevices = $ll.Snapshot()
+Assert-Result ($llDevices[0].PrimaryIp -eq '169.254.22.7') 'Link-local announcement is followed'
+Assert-Result ($llDevices[1].PrimaryIp -eq '192.0.2.51') 'Dual-homed link-local alias does not override normal IP'
+
+# Forwarded Hikvision SADP multicast naming another MAC must not overwrite the router entry.
+$sadpXml = [Text.Encoding]::UTF8.GetBytes('<ProbeMatch><IPv4Address>198.51.100.99</IPv4Address><IPv4SubnetMask>255.255.255.0</IPv4SubnetMask><IPv4Gateway>198.51.100.1</IPv4Gateway><MAC>02-00-00-00-00-11</MAC></ProbeMatch>')
+$udpLen = 8 + $sadpXml.Length
+$ipLen = 20 + $udpLen
+[byte[]]$sadpHdr = 1,0,94,127,255,250, 2,0,0,0,0,51, 8,0,
+                   69,0,([byte]($ipLen -shr 8)),([byte]($ipLen -band 255)),0,0,0,0,16,17,0,0,
+                   198,51,100,99, 239,255,255,250,
+                   ([byte](37020 -shr 8)),([byte](37020 -band 255)),([byte](37020 -shr 8)),([byte](37020 -band 255)),
+                   ([byte]($udpLen -shr 8)),([byte]($udpLen -band 255)),0,0
+[byte[]]$sadpFrame = $sadpHdr + $sadpXml
+$analyzer::Frame($sadpFrame, $switch, $null)
+$rtr = $switch.Snapshot()[0]
+Assert-Result ($rtr.PrimaryIp -eq '192.0.2.1' -and !$rtr.Mask -and !$rtr.Gateway) 'Forwarded vendor multicast ignored on router'
+
+# Connect reuses an existing link-local address when talking to a link-local device.
+$adapter = [Activator]::CreateInstance($app.GetType('IPFinder.AdapterInfo'))
+$adapter.Mac = '00:E0:4C:68:01:02'
+$adapter.Description = 'Realtek USB GbE'
+$adapter.Addrs.Add([Collections.Generic.KeyValuePair[string,string]]::new('169.254.83.17', '255.255.0.0'))
+Assert-Result ($net::AlreadyReachable('169.254.22.7', $null, $adapter)) 'Link-local device reuses laptop link-local IP'
+Assert-Result (!$net::AlreadyReachable('192.0.2.10', $null, $adapter)) 'Normal device still needs temporary IP'
+
+# Pktmon fallback adapter matching: multi-layer NIC works, Wi-Fi-only never leaks, identical dongle picks by MAC.
+$pktmon = $app.GetType('IPFinder.Pktmon')
+$m1 = $pktmon::MatchInterfaces([string[]]@('Wi-Fi 11-22-33-44-55-66', 'Realtek USB GbE 00-E0-4C-68-01-02', 'Realtek USB GbE 00:E0:4C:68:01:02'), $adapter)
+Assert-Result ($m1.Count -eq 2 -and $m1.Contains(1) -and $m1.Contains(2) -and !$m1.Contains(0)) 'Multi-layer NIC matches only selected adapter'
+$m2 = $pktmon::MatchInterfaces([string[]]@('Intel Wi-Fi 6E 11-22-33-44-55-66'), $adapter)
+Assert-Result ($m2.Count -eq 0) 'Wi-Fi-only fallback capture never leaks'
+$m3 = $pktmon::MatchInterfaces([string[]]@('Realtek USB GbE 00-E0-4C-68-99-99', 'Realtek USB GbE 00-E0-4C-68-01-02'), $adapter)
+Assert-Result ($m3.Count -eq 1 -and $m3.Contains(1)) 'Identical USB dongle matches by MAC'
+
+# Creds skips Bosch camera entry for non-ONVIF panels but keeps checking later custom entries.
+$credType = $app.GetType('IPFinder.Cred')
+$c1 = [Activator]::CreateInstance($credType); $c1.Match = 'bosch'; $c1.Vendor = 'Bosch'; $c1.User = 'service'; $c1.Pass = '(set)'
+$c2 = [Activator]::CreateInstance($credType); $c2.Match = 'b8512'; $c2.Vendor = 'Bosch Panel'; $c2.User = 'panel'; $c2.Pass = 'test'
+$credArray = [Array]::CreateInstance($credType, 2); $credArray.SetValue($c1, 0); $credArray.SetValue($c2, 1)
+$creds = $app.GetType('IPFinder.Creds')
+$found = $creds::LookupIn($credArray, 'Bosch Security', [string[]]@('B8512G'), $false)
+Assert-Result ($found -ne $null -and $found.User -eq 'panel') 'Custom entry after Bosch still matches non-camera panel'
+$none = $creds::LookupIn($credArray, 'Bosch Security', [string[]]@('B426'), $false)
+Assert-Result ($none -eq $null) 'Bosch camera login stays hidden for non-camera panel'

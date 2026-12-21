@@ -1982,11 +1982,12 @@ namespace IPFinder
 
         public static bool AlreadyReachable(string deviceIp, string deviceMask, AdapterInfo adapter)
         {
-            uint target = U.IpToUint(deviceIp), dm = deviceMask == null ? 0 : U.IpToUint(deviceMask);
+            bool hasMask = !string.IsNullOrEmpty(deviceMask);
+            uint target = U.IpToUint(deviceIp), dm = hasMask ? U.IpToUint(deviceMask) : 0;
             return adapter.Addrs.Any(kv =>
             {
                 uint mine = U.IpToUint(kv.Key), lm = U.IpToUint(kv.Value);
-                return lm != 0 && (mine & lm) == (target & lm) && (deviceMask == null || (mine & dm) == (target & dm));
+                return lm != 0 && (mine & lm) == (target & lm) && (!hasMask || (mine & dm) == (target & dm));
             });
         }
 
