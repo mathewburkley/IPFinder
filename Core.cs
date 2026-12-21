@@ -1268,12 +1268,40 @@ namespace IPFinder
             int rc = Run("list", out list);
             if (rc != 0 || list.IndexOf("Id", StringComparison.OrdinalIgnoreCase) < 0) Run("comp list", out list);
             string want = ad.Mac.Replace(":", "");
-            foreach (Match m in Regex.Matches(list, @"^\s*(\d+)\s+([0-9A-Fa-f]{2}(?:-[0-9A-Fa-f]{2}){5})\s", RegexOptions.Multiline))
+            foreach (Match m in Regex.Matches(list, @"^\s*(\d+)\s+([0-9A-Fa-f]{2}(?:[:-][0-9A-Fa-f]{2}){5})\s", RegexOptions.Multiline))
             {
-                if (m.Groups[2].Value.Replace("-", "").ToUpperInvariant() == want) { comp = m.Groups[1].Value; break; }
+                if (U.NormMac(m.Groups[2].Value).Replace(":", "") == want) { comp = m.Groups[1].Value; break; }
             }
             filterByName = comp == "nics";
             Log.Write("pktmon component for " + ad.Description + " = " + comp);
+        }
+
+        static readonly Regex AnyMac = new Regex(@"[0-9A-Fa-f]{2}(?:[:-][0-9A-Fa-f]{2}){5}");
+
+        // When pktmon falls back to capturing all NICs, keep only interface blocks that belong to
+        // the selected adapter. Prefer MAC matches; otherwise match the description as long as the
+        // block doesn't name a different adapter's MAC.
+        public static HashSet<int> MatchInterfaces(IList<string> names, AdapterInfo ad)
+        {
+            var byMac = new HashSet<int>();
+            var byDesc = new HashSet<int>();
+            bool hasMac = !string.IsNullOrEmpty(ad.Mac);
+            bool hasDesc = !string.IsNullOrEmpty(ad.Description);
+            for (int i = 0; i < names.Count; i++)
+            {
+                var label = names[i] ?? "";
+                if (hasMac && label.Replace("-", ":").IndexOf(ad.Mac, StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    byMac.Add(i);
+                    continue;
+                }
+                if (hasDesc && label.IndexOf(ad.Description, StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    var m = AnyMac.Match(label);
+                    if (!m.Success || !hasMac || U.NormMac(m.Value) == ad.Mac) byDesc.Add(i);
+                }
+            }
+            return byMac.Count > 0 ? byMac : byDesc;
         }
 
         // Captures for ms milliseconds, returns frames (null on failure).
@@ -1309,22 +1337,12 @@ namespace IPFinder
 
             List<string> names;
             var frames = PcapReader.Read(pcap, out names);
-            int wantIf = -1, matches = 0;
-            if (filterByName && (names.Count > 1 || requireAdapter))
-            {
-                for (int i = 0; i < names.Count; i++)
-                    if (names[i].IndexOf(ad.Description, StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        names[i].Replace("-", ":").IndexOf(ad.Mac, StringComparison.OrdinalIgnoreCase) >= 0)
-                    {
-                        if (wantIf < 0) wantIf = i;
-                        matches++;
-                    }
-            }
             try { File.Delete(pcap); File.Delete(etl); } catch { }
-            // Switch search: if we can't tell which adapter the packets came from, don't guess,
-            // or we might show the switch on another adapter's cable.
-            if (requireAdapter && filterByName && (matches != 1 || string.IsNullOrEmpty(ad.Mac))) return null;
-            return frames.Where(f => wantIf < 0 || f.If == wantIf).Select(f => f.Data).ToList();
+            if (!filterByName) return frames.Select(f => f.Data).ToList();
+            if (requireAdapter && string.IsNullOrEmpty(ad.Mac)) return null;
+            var wantIfs = MatchInterfaces(names, ad);
+            // Never mix traffic from other adapters (such as Wi-Fi) when our adapter wasn't matched.
+            return frames.Where(f => wantIfs.Contains(f.If)).Select(f => f.Data).ToList();
         }
 
         public void Cleanup()
