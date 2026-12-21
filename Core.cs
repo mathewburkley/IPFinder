@@ -1294,9 +1294,10 @@ namespace IPFinder
             }
             if (rc != 0) return null;
 
-            var until = DateTime.Now.AddMilliseconds(ms);
-            while (DateTime.Now < until && !stopping()) Thread.Sleep(100);
+            var timer = Stopwatch.StartNew();
+            while (timer.ElapsedMilliseconds < ms && !stopping()) Thread.Sleep(100);
             Run("stop", out o);
+            if (stopping()) { try { File.Delete(etl); } catch { } return new List<byte[]>(); }
 
             rc = Run(convertVerb + " \"" + etl + "\" --out \"" + pcap + "\"", out o);
             if (rc != 0 || !File.Exists(pcap))
@@ -1608,6 +1609,7 @@ namespace IPFinder
 
                 foreach (var cidr in new[] { "192.168.0.0/24", "192.168.1.0/24" })
                 {
+                    if (stop) break;
                     uint net = U.IpToUint(cidr.Split('/')[0]), mask = 0xFFFFFF00;
                     if (overlapsOther(net, mask)) { Log.Write("sweep: " + cidr + " overlaps another adapter, checking known defaults only"); continue; }
                     if (!onOurLink(net) && Routes.Add(cidr, idx)) routes.Add(cidr);
@@ -1615,11 +1617,13 @@ namespace IPFinder
                 }
                 foreach (var ip in KnownDefaults)
                 {
+                    if (stop) break;
                     if (targets.Contains(ip) || otherGw.Contains(ip)) continue;
                     uint v = U.IpToUint(ip);
                     if (!onOurLink(v) && Routes.Add(ip + "/32", idx)) routes.Add(ip + "/32");
                     targets.Add(ip);
                 }
+                if (stop) return;
                 targets.RemoveAll(x => t.IsOwnIp(x) || x == local);
                 Log.Write("sweep: " + targets.Count + " addresses, " + routes.Count + " temporary routes");
 

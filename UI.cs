@@ -1023,10 +1023,10 @@ namespace IPFinder
             cancel?.Cancel();
             if (search != null)
             {
-                try { search.Wait(); } catch (AggregateException ex) { Log.Write(ex.Message); }
+                try { search.Wait(8000); } catch (AggregateException ex) { Log.Write(ex.Message); }
             }
-            var until = DateTime.Now.AddSeconds(8);
-            while (scanner.Running && DateTime.Now < until) Thread.Sleep(100);
+            var stopTimer = Stopwatch.StartNew();
+            while (scanner.Running && stopTimer.ElapsedMilliseconds < 15000) Thread.Sleep(100);
             if (!demo && Pktmon.Available) { string o; Proc.Run(Pktmon.Exe, "stop", 10000, out o); }
             if (NetConfig.Pending) { var err = demo ? DemoScanner.FakeRestore() : NetConfig.Restore(); if (err != null) Log.Write("restore on exit failed: " + err); }
             Log.Write("exit");

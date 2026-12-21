@@ -115,6 +115,7 @@ namespace IPFinder
                 while (!token.IsCancellationRequested && timer.Elapsed.TotalSeconds < 120)
                 {
                     var frames = pm.Cycle(20000, () => token.IsCancellationRequested, true);
+                    if (token.IsCancellationRequested) return null;
                     if (frames == null) throw new InvalidOperationException("Cannot capture on selected adapter");
                     foreach (var frame in frames)
                     {
