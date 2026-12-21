@@ -782,18 +782,12 @@ namespace IPFinder
             UpdateAll();
         }
 
-        // An address of this device the laptop can talk to directly: on the same range as one of the laptop's addresses.
+        // The device's current main IP, if the laptop can talk to it directly on the same subnet.
         string ReachableIp(Device d)
         {
             var a = Current;
-            if (a == null) return null;
-            foreach (var ip in d.IpSeen.Keys)
-                foreach (var kv in a.Addrs)
-                {
-                    uint mask = U.IpToUint(kv.Value);
-                    if ((U.IpToUint(ip) & mask) == (U.IpToUint(kv.Key) & mask)) return ip;
-                }
-            return null;
+            if (a == null || d.PrimaryIp == null) return null;
+            return a.OnLink(U.IpToUint(d.PrimaryIp)) ? d.PrimaryIp : null;
         }
 
 

@@ -1726,17 +1726,18 @@ namespace IPFinder
                     Log.Write("identify " + ip + ": " + (names.Count > 0 ? string.Join(" | ", names) : "no answer"));
                     }
                     catch (Exception ex) { Log.Write("identify " + ip + " failed: " + ex.Message); }
+                    bool retry;
                     lock (asked)
                     {
                         Attempt current;
                         if (!asked.TryGetValue(key, out current) || current != attempt) return;
-                        foreach (var n in names) t.Name(mac, n);
-                        if (onvif) t.Observe(mac, ip, "onvif");
                         attempt.Found = names.Count > 0;
-                        if (!attempt.Found && attempt.Retry) continue;
-                        attempt.Running = false;
-                        return;
+                        retry = !attempt.Found && attempt.Retry;
+                        if (!retry) attempt.Running = false;
                     }
+                    foreach (var n in names) t.Name(mac, n);
+                    if (onvif) t.Observe(mac, ip, "onvif");
+                    if (!retry) return;
                 }
             }) { IsBackground = true }.Start();
         }
@@ -1788,7 +1789,9 @@ namespace IPFinder
         // Axis cameras answer this without a password, e.g. "AXIS P3265-LVE Dome Camera".
         static string Axis(string ip)
         {
-            var json = Http("http://" + ip + "/axis-cgi/basicdeviceinfo.cgi", "{\"apiVersion\":\"1.0\",\"method\":\"getAllUnrestrictedProperties\"}");
+            const string body = "{\"apiVersion\":\"1.0\",\"method\":\"getAllUnrestrictedProperties\"}";
+            var json = Http("http://" + ip + "/axis-cgi/basicdeviceinfo.cgi", body)
+                    ?? Http("https://" + ip + "/axis-cgi/basicdeviceinfo.cgi", body);
             if (json == null) return null;
             var m = Regex.Match(json, "\"ProdFullName\"\\s*:\\s*\"([^\"]+)\"");
             if (!m.Success) m = Regex.Match(json, "\"ProdNbr\"\\s*:\\s*\"([^\"]+)\"");
@@ -1842,7 +1845,7 @@ namespace IPFinder
             "loading", "loading...", "home", "redirect", "redirecting", "welcome", "default", "web service", "401 unauthorized", "404 not found" };
         static string WebTitle(string ip)
         {
-            var html = Http("http://" + ip + "/", null);
+            var html = Http("http://" + ip + "/", null) ?? Http("https://" + ip + "/", null);
             if (html == null) return null;
             var m = Regex.Match(html, @"<title[^>]*>\s*([^<]{3,80}?)\s*</title>", RegexOptions.IgnoreCase);
             if (!m.Success) return null;
@@ -1855,6 +1858,7 @@ namespace IPFinder
         {
             try
             {
+                ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
                 var req = (HttpWebRequest)WebRequest.Create(url);
                 req.AllowAutoRedirect = false;
                 req.Timeout = 3000; req.ReadWriteTimeout = 3000; req.Proxy = null; req.UserAgent = "IPFinder";
