@@ -3,6 +3,18 @@
 What changed in each version of IP Finder. Newest first.
 Download the latest version: https://github.com/mathewburkley/IPFinder/releases/latest
 
+## 2.9 (2026-12-20)
+
+### Fixed
+- Connect no longer changes your laptop's IP when connecting to a link-local (169.254.x.x) device if your Ethernet port already has a link-local address.
+- Connect now warns when the temporary address overlaps another active adapter (such as Wi-Fi), avoids that adapter's gateway, and cleans up its backup if Windows rejects the address change.
+- Stopping a scan or closing IP Finder now stops packet capture and ARP sweeps cleanly so temporary routes are always removed before exit.
+- Fallback packet capture filters strictly to the selected Ethernet adapter so Wi-Fi traffic doesn't mix into Discover devices and multi-layer adapters don't break Trace switch port.
+- IP Finder now follows a device that announces a fallback to a link-local address, ignores late ARP packets from a device's previous IP after a change, and ignores forwarded Hikvision/Dahua multicast replies so they can't overwrite a router.
+- Model lookup now tries HTTPS for HTTPS-only cameras and only queries the device's current main IP.
+- Edits to default-logins.txt take effect right away without restarting, custom entries placed after Bosch now match non-camera Bosch panels, and having Demo mode open no longer blocks launching the real IP Finder.
+- Scan timers and the ten-second IP change timer no longer stall if Windows adjusts the system clock.
+
 ## 2.8 (2026-12-20)
 
 ### Fixed
