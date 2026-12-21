@@ -188,6 +188,7 @@ namespace IPFinder
     static class Creds
     {
         static List<Cred> list;
+        static DateTime loadedWrite;
         static readonly object L = new object();
 
         // %ProgramData%\IPFinder\default-logins.txt  (shared by all users on the laptop)
@@ -283,7 +284,17 @@ namespace IPFinder
 
         static void Load()
         {
-            try { EnsureFile(); UpdateFile(); if (File.Exists(FilePath)) { list = Parse(File.ReadAllLines(FilePath)); if (list.Count > 0) return; } }
+            try
+            {
+                EnsureFile();
+                UpdateFile();
+                if (File.Exists(FilePath))
+                {
+                    loadedWrite = File.GetLastWriteTimeUtc(FilePath);
+                    list = Parse(File.ReadAllLines(FilePath));
+                    if (list.Count > 0) return;
+                }
+            }
             catch (Exception ex) { Log.Write("creds load failed: " + ex.Message); }
             list = Parse(BuiltIn);
         }
@@ -292,15 +303,33 @@ namespace IPFinder
         // isCamera: the device answered ONVIF (cameras do; alarm panels don't).
         public static Cred Lookup(string vendor, IEnumerable<string> names, bool isCamera)
         {
-            lock (L) { if (list == null) Load(); }
+            List<Cred> entries;
+            lock (L)
+            {
+                if (list == null) Load();
+                else
+                {
+                    try
+                    {
+                        if (File.Exists(FilePath) && File.GetLastWriteTimeUtc(FilePath) != loadedWrite) Load();
+                    }
+                    catch { }
+                }
+                entries = list;
+            }
+            return LookupIn(entries, vendor, names, isCamera);
+        }
+
+        public static Cred LookupIn(IEnumerable<Cred> entries, string vendor, IEnumerable<string> names, bool isCamera)
+        {
             var hay = ((vendor ?? "") + " " + (names == null ? "" : string.Join(" ", names))).ToLowerInvariant();
             if (hay.Trim().Length == 0) return null;
-            foreach (var c in list)
+            foreach (var c in entries)
             {
                 if (c.Match.Length == 0 || !hay.Contains(c.Match)) continue;
                 // Bosch makes cameras and alarm panels with the same MAC prefix. The Bosch entry is a
-                // camera login, so only show it for a device we know is a camera.
-                if (c.Match == "bosch" && !isCamera) return null;
+                // camera login, so skip it for non-camera devices while still allowing later custom entries.
+                if (c.Match == "bosch" && !isCamera) continue;
                 return c;
             }
             return null;
