@@ -104,10 +104,10 @@ namespace IPFinder
                 return 0;
             }
 
-            bool created;
-            using (var mutex = new Mutex(true, "Local\\IPFinder.SingleInstance", out created))
+            bool created = true;
+            using (var mutex = demo ? null : new Mutex(true, "Local\\IPFinder.SingleInstance", out created))
             {
-                if (!created && !demo)
+                if (!created)
                 {
                     MessageBox.Show("IP Finder is already running.", "IP Finder", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     return 0;
