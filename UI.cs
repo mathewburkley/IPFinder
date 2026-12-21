@@ -250,7 +250,7 @@ namespace IPFinder
         List<AdapterInfo> adapters = new List<AdapterInfo>();
         string selectedAdapterId, scanAdapterId, connectedKey;
         List<Device> snapshot = new List<Device>();
-        DateTime scanStart, lastSlow, lastAdapter, toastUntil;
+        double scanStart, lastSlow, lastAdapter, toastUntil;
         int lastVersion = -1;
         bool closing, busyConnecting;
         volatile bool closeAfterConnect;   // also read by the Connect background thread
@@ -529,7 +529,7 @@ namespace IPFinder
             adapters = demo ? DemoScanner.FakeAdapters() : AdapterInfo.ListWired();
             if (selectedAdapterId == null || !adapters.Any(a => a.Id == selectedAdapterId))
                 selectedAdapterId = adapters.Count > 0 ? adapters[0].Id : null;
-            lastAdapter = DateTime.Now;
+            lastAdapter = U.NowSec();
         }
 
         void ShowAdapterMenu()
@@ -747,7 +747,7 @@ namespace IPFinder
             filter.Clear();
             grid.RefreshRows(snapshot, "");
             scanner.Start(a);
-            scanStart = DateTime.Now;
+            scanStart = U.NowSec();
             state = ScanState.Scanning;
             UpdateAll();
         }
@@ -765,12 +765,13 @@ namespace IPFinder
         {
             if (closing) return;
             if (blinking) Pulse();
+            double now = U.NowSec();
             if (state == ScanState.Stopping && !scanner.Running) { state = ScanState.Done; UpdateAll(); }
-            if (state == ScanState.Scanning && (DateTime.Now - scanStart).TotalMinutes >= 3) StopScan();
-            if (toast.Visible && DateTime.Now > toastUntil) toast.Visible = false;
-            if ((DateTime.Now - lastSlow).TotalMilliseconds < 300) return;
-            lastSlow = DateTime.Now;
-            if ((DateTime.Now - lastAdapter).TotalSeconds > 2) RefreshAdapters();
+            if (state == ScanState.Scanning && now - scanStart >= 180) StopScan();
+            if (toast.Visible && now > toastUntil) toast.Visible = false;
+            if (now - lastSlow < 0.3) return;
+            lastSlow = now;
+            if (now - lastAdapter > 2) RefreshAdapters();
             var changes = table.SnapshotIfChanged(ref lastVersion);
             if (changes != null)
             {
@@ -819,7 +820,7 @@ namespace IPFinder
         void UpdateResults()
         {
             bool running = state == ScanState.Scanning || state == ScanState.Stopping;
-            var elapsed = DateTime.Now - scanStart;
+            var elapsed = TimeSpan.FromSeconds(Math.Max(0, U.NowSec() - scanStart));
             scan.Text = running ? "Stop" : state == ScanState.Idle ? "Find device" : "Scan again";
             scan.Symbol = running ? "\uE71A" : "\uE72C";
             scan.Style = running ? FlatButton.Kind.Secondary : FlatButton.Kind.Primary;
@@ -899,7 +900,7 @@ namespace IPFinder
             toast.Text = message;
             toast.BackColor = Theme.Subtle;
             toast.ForeColor = error ? Theme.Error : Theme.Ink;
-            toastUntil = DateTime.Now.AddSeconds(error ? 6 : 3);
+            toastUntil = U.NowSec() + (error ? 6 : 3);
             toast.Visible = true;
             DoLayout();
         }
@@ -1055,8 +1056,8 @@ namespace IPFinder
                 int[] delays = { 1600, 900, 1900, 1000, 800, 800, 800, 800, 900 };
                 for (int i = 0; i < script.Length && run; i++)
                 {
-                    var until = DateTime.Now.AddMilliseconds(delays[i]);
-                    while (run && DateTime.Now < until) Thread.Sleep(50);
+                    var step = Stopwatch.StartNew();
+                    while (run && step.ElapsedMilliseconds < delays[i]) Thread.Sleep(50);
                     if (run) script[i]();
                 }
                 while (run) Thread.Sleep(50);

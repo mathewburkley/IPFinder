@@ -89,6 +89,8 @@ namespace IPFinder
             return ((int)(s / 3600)) + "h ago";
         }
 
+        public static double NowSec() { return (double)Stopwatch.GetTimestamp() / Stopwatch.Frequency; }
+
         public static bool IsWindows { get { return Environment.OSVersion.Platform == PlatformID.Win32NT; } }
     }
 
@@ -363,11 +365,11 @@ namespace IPFinder
         // is only a claim.
         public string PrimaryIp { get; private set; }
         bool primarySent;          // the device has sent traffic from PrimaryIp
-        DateTime primaryHeard;     // when it last did
+        double primaryHeard, pendingHeard;   // monotonic seconds (Stopwatch) so clock jumps don't stall tracking
         string pendingIp, previousIp;
         const int QuietSeconds = 10;
 
-        void SetPrimary(string ip, bool sent, DateTime heard)
+        void SetPrimary(string ip, bool sent, double heard)
         {
             // These settings and the UPnP page belong to the old address.
             Mask = Gateway = Location = null;
@@ -380,36 +382,37 @@ namespace IPFinder
 
         // A camera might send just one packet after a change. The UI timer checks
         // again even if the camera stays silent for the rest of the scan.
-        public bool FollowIfQuiet(DateTime now)
+        public bool FollowIfQuiet(double nowSec)
         {
-            if (pendingIp == null || (now - primaryHeard).TotalSeconds < QuietSeconds) return false;
-            SetPrimary(pendingIp, true, IpSeen[pendingIp]);
+            if (pendingIp == null || nowSec - primaryHeard < QuietSeconds) return false;
+            SetPrimary(pendingIp, true, pendingHeard);
             return true;
         }
 
         public void RecordIp(string ip, string method)
         {
             var now = DateTime.Now;
+            double mono = U.NowSec();
             // The device said "this is my address": an ARP announcement, a DHCP request or its maker's discovery reply.
             bool announced = method == "announce" || method == "dhcp" || method == "discovery";
             bool sent = announced || method == "arp" || method == "arpscan" || method == "ip";
 
             if (ip == PrimaryIp)
             {
-                if (sent) { primarySent = true; primaryHeard = now; pendingIp = null; }
+                if (sent) { primarySent = true; primaryHeard = mono; pendingIp = null; }
             }
-            else if (PrimaryIp == null) SetPrimary(ip, sent, now);
+            else if (PrimaryIp == null) SetPrimary(ip, sent, mono);
             else if (U.IsLinkLocal(ip) != U.IsLinkLocal(PrimaryIp))
             {
                 // Prefer a normal IP over link-local, unless the device explicitly announced a fallback to link-local.
-                if (!U.IsLinkLocal(ip) || announced) SetPrimary(ip, sent, now);
+                if (!U.IsLinkLocal(ip) || announced) SetPrimary(ip, sent, mono);
             }
             else if (sent)
             {
-                if (announced || !primarySent || (now - primaryHeard).TotalSeconds >= QuietSeconds)
-                    SetPrimary(ip, true, now);
+                if (announced || !primarySent || mono - primaryHeard >= QuietSeconds)
+                    SetPrimary(ip, true, mono);
                 // A late packet from the previous address shouldn't undo a fresh change.
-                else if (ip != previousIp) pendingIp = ip;
+                else if (ip != previousIp) { pendingIp = ip; pendingHeard = mono; }
             }
 
             IpSeen[ip] = now;
@@ -439,7 +442,7 @@ namespace IPFinder
             return new Device
             {
                 Key = Key, Mac = Mac, Vendor = Vendor, PrimaryIp = PrimaryIp,
-                primarySent = primarySent, primaryHeard = primaryHeard, previousIp = previousIp, pendingIp = pendingIp,
+                primarySent = primarySent, primaryHeard = primaryHeard, pendingHeard = pendingHeard, previousIp = previousIp, pendingIp = pendingIp,
                 IpSeen = new Dictionary<string, DateTime>(IpSeen),
                 Looking = new Dictionary<string, DateTime>(Looking),
                 Names = new List<string>(Names),
@@ -666,7 +669,7 @@ namespace IPFinder
             List<Device> list;
             lock (L)
             {
-                var now = DateTime.Now;
+                double now = U.NowSec();
                 foreach (var device in d.Values)
                     if (device.FollowIfQuiet(now)) version++;
                 if (lastVersion == version) return null;
@@ -1557,14 +1560,14 @@ namespace IPFinder
 
         void ProbeLoop()
         {
-            var next = DateTime.MinValue;
+            double next = 0;
             try
             {
                 while (!stop)
                 {
-                    if (DateTime.Now >= next)
+                    if (U.NowSec() >= next)
                     {
-                        next = DateTime.Now.AddSeconds(6);
+                        next = U.NowSec() + 6;
                         var ip = CurrentIp();
                         if (ip != null)
                         {
@@ -2137,8 +2140,8 @@ namespace IPFinder
 
         public static bool WaitForAddress(string adapterId, string ip, int ms)
         {
-            var until = DateTime.Now.AddMilliseconds(ms);
-            while (DateTime.Now < until)
+            var timer = Stopwatch.StartNew();
+            while (timer.ElapsedMilliseconds < ms)
             {
                 var a = AdapterInfo.Refresh(adapterId);
                 if (a != null && a.Addrs.Any(k => k.Key == ip)) return true;
