@@ -1878,18 +1878,28 @@ namespace IPFinder
         }
 
         public static bool DemoMode;
-        public static bool Pending { get { if (DemoMode) return DemoScanner.FakePending; return BackupFiles().Length > 0; } }
+        static bool? pendingCache;
+        static void RefreshPending() { pendingCache = BackupFiles().Length > 0; }
+        public static bool Pending
+        {
+            get
+            {
+                if (DemoMode) return DemoScanner.FakePending;
+                if (!pendingCache.HasValue) RefreshPending();
+                return pendingCache.Value;
+            }
+        }
         public static string AppliedIp;
         public static string AppliedFor;
         static string appliedId;   // the adapter AppliedIp was set on
 
         static int Netsh(string args) { string o; return Proc.Run(Proc.Netsh, args, 20000, out o); }
 
-        public static void Save(AdapterInfo a)
+        public static string Save(AdapterInfo a)
         {
             // If this adapter already has a backup, keep it: it holds the ORIGINAL settings from the first change.
             foreach (var f in BackupFiles())
-                if (File.ReadAllLines(f).Contains("id=" + a.Id, StringComparer.OrdinalIgnoreCase)) return;
+                if (File.ReadAllLines(f).Contains("id=" + a.Id, StringComparer.OrdinalIgnoreCase)) return null;
             var sb = new StringBuilder();
             sb.AppendLine("id=" + a.Id);
             sb.AppendLine("name=" + a.Name);
@@ -1898,11 +1908,35 @@ namespace IPFinder
             foreach (var kv in a.Addrs) if (!U.IsLinkLocal(kv.Key)) sb.AppendLine("addr=" + kv.Key + "/" + kv.Value);
             foreach (var g in a.Gateways) sb.AppendLine("gw=" + g);
             Directory.CreateDirectory(Folder);
-            File.WriteAllText(Path.Combine(Folder, "restore-" + a.Id + ".txt"), sb.ToString());
+            var path = Path.Combine(Folder, "restore-" + a.Id + ".txt");
+            File.WriteAllText(path, sb.ToString());
+            RefreshPending();
             Log.Write("saved adapter settings: " + sb.ToString().Replace(Environment.NewLine, "; "));
+            return path;
         }
 
         public const string StandardMask = "255.255.255.0";
+
+        public static bool AlreadyReachable(string deviceIp, string deviceMask, AdapterInfo adapter)
+        {
+            uint target = U.IpToUint(deviceIp), dm = deviceMask == null ? 0 : U.IpToUint(deviceMask);
+            return adapter.Addrs.Any(kv =>
+            {
+                uint mine = U.IpToUint(kv.Key), lm = U.IpToUint(kv.Value);
+                return lm != 0 && (mine & lm) == (target & lm) && (deviceMask == null || (mine & dm) == (target & dm));
+            });
+        }
+
+        public static bool OverlapsOtherSubnet(string ip, string mask, string adapterId, out HashSet<string> otherGateways)
+        {
+            uint m = U.IpToUint(mask), net = U.IpToUint(ip) & m;
+            foreach (var other in AdapterInfo.OtherSubnets(adapterId, out otherGateways))
+            {
+                uint both = m & other[1];   // the wider of the two masks
+                if ((net & both) == (other[0] & both)) return true;
+            }
+            return false;
+        }
 
         // The subnet mask Connect gives the laptop. Hikvision and Dahua discovery replies include the
         // device's own mask, so use it: the laptop then lands on exactly the device's range.
@@ -1920,13 +1954,8 @@ namespace IPFinder
             if ((hostBits & (hostBits + 1)) != 0 || m < 0xFFFF0000 || m > 0xFFFFFFFC) return StandardMask;
             if (m < 0xFFFFFF00)
             {
-                uint net = U.IpToUint(deviceIp) & m;
                 HashSet<string> gateways;
-                foreach (var other in AdapterInfo.OtherSubnets(adapterId, out gateways))
-                {
-                    uint both = m & other[1];   // the wider of the two masks
-                    if ((net & both) == (other[0] & both)) return StandardMask;
-                }
+                if (OverlapsOtherSubnet(deviceIp, U.UintToIp(m), adapterId, out gateways)) return StandardMask;
             }
             return U.UintToIp(m);   // rebuilt from the number, so netsh only ever sees digits and dots
         }
@@ -1972,9 +2001,15 @@ namespace IPFinder
 
         public static string Apply(AdapterInfo a, string ip, string mask)
         {
-            try { Save(a); } catch (Exception ex) { return "Couldn't save current settings: " + ex.Message; }
+            string createdBackup;
+            try { createdBackup = Save(a); } catch (Exception ex) { return "Couldn't save current settings: " + ex.Message; }
             int rc = Netsh("interface ipv4 set address name=" + a.Index + " source=static address=" + ip + " mask=" + mask);
-            if (rc != 0) return "Windows refused the address change (see log).";
+            if (rc != 0)
+            {
+                // Only remove a backup we just made; keep any earlier backup from a previous Connect.
+                if (createdBackup != null) { try { File.Delete(createdBackup); } catch { } RefreshPending(); }
+                return "Windows refused the address change (see log).";
+            }
             AppliedIp = ip;
             appliedId = a.Id;
             return null;
@@ -2033,6 +2068,7 @@ namespace IPFinder
                     }
                 }
                 File.Delete(file);
+                RefreshPending();
                 if (get("id") == appliedId) { AppliedIp = null; AppliedFor = null; appliedId = null; }
                 return null;
             }
@@ -2072,7 +2108,15 @@ namespace IPFinder
             try
             {
                 using (var client = new TcpClient())
-                    return client.ConnectAsync(ip, port).Wait(1500) && client.Connected;
+                {
+                    var ar = client.BeginConnect(ip, port, null, null);
+                    using (ar.AsyncWaitHandle)
+                    {
+                        if (!ar.AsyncWaitHandle.WaitOne(1500)) return false;
+                        client.EndConnect(ar);
+                        return client.Connected;
+                    }
+                }
             }
             catch { return false; }   // the device refused the connection
         }

@@ -938,15 +938,14 @@ namespace IPFinder
                     {
                         var cur = AdapterInfo.Refresh(a.Id) ?? a;
                         var mask = NetConfig.LaptopMask(ip, deviceMask, cur.Id);
-                        uint target = U.IpToUint(ip), dm = U.IpToUint(mask);
-                        // The laptop can already reach the device if one of its addresses is on the device's range,
-                        // by the laptop's own mask and, when the device reported one, by the device's mask too.
-                        bool sameNet = cur.Addrs.Any(kv => {
-                            uint mine = U.IpToUint(kv.Key), lm = U.IpToUint(kv.Value);
-                            return !U.IsLinkLocal(kv.Key) && (mine & lm) == (target & lm) && (deviceMask == null || (mine & dm) == (target & dm));
-                        });
+                        // Reuse an existing on-link address (including link-local 169.254.x.x/16 for a link-local device).
+                        bool sameNet = NetConfig.AlreadyReachable(ip, deviceMask == null ? null : mask, cur);
+                        bool overlapsOther = false;
                         if (!sameNet)
                         {
+                            HashSet<string> otherGw;
+                            overlapsOther = NetConfig.OverlapsOtherSubnet(ip, mask, cur.Id, out otherGw);
+                            avoid.AddRange(otherGw);
                             var mine = NetConfig.PickIp(ip, mask, cur, avoid);
                             if (mine == null) throw new Exception("Couldn't find a free address next to " + ip);
                             var e2 = NetConfig.Apply(cur, mine, mask);
@@ -955,25 +954,34 @@ namespace IPFinder
                             NetConfig.AppliedFor = ip;
                             NetConfig.WaitForAddress(a.Id, mine, 10000);
                         }
-                        bool up = NetConfig.Ping(ip);
-                        string url = NetConfig.WebAddress(ip);
-                        // Skip the browser if the user closed the app meanwhile: the settings are about to be restored.
-                        if (!closeAfterConnect) Process.Start("explorer.exe", "\"" + url + "\"");   // explorer opens the browser without admin rights
-                        msg = up ? "Connected. Opening " + url + " in your browser." : ip + " isn't answering ping yet. Opening the browser anyway.";
+                        if (closeAfterConnect) msg = "";
+                        else
+                        {
+                            bool up = NetConfig.Ping(ip);
+                            string url = NetConfig.WebAddress(ip);
+                            // Skip the browser if the user closed the app meanwhile: the settings are about to be restored.
+                            if (!closeAfterConnect) Process.Start("explorer.exe", "\"" + url + "\"");   // explorer opens the browser without admin rights
+                            msg = up ? "Connected. Opening " + url + " in your browser." : ip + " isn't answering ping yet. Opening the browser anyway.";
+                            if (overlapsOther) msg += " This range overlaps another adapter (like Wi-Fi) — if it won't open, pause Wi-Fi briefly.";
+                        }
                     }
                 }
                 catch (Exception ex) { msg = ex.Message; err = true; Log.Write("connect failed: " + ex); }
-                BeginInvoke((Action)(() =>
+                try
                 {
-                    busyConnecting = false;
-                    if (closeAfterConnect) { Close(); return; }
-                    if (!err) connectedKey = key;
-                    RefreshAdapters();
-                    // Now the laptop is on the device's range, so it can ask the device what model it is.
-                    if (!err && !demo) Identify.Start(dev, ip, table, afterConnect: true);
-                    ShowToast(msg, err);
-                    UpdateAll();
-                }));
+                    BeginInvoke((Action)(() =>
+                    {
+                        busyConnecting = false;
+                        if (closeAfterConnect) { Close(); return; }
+                        if (!err) connectedKey = key;
+                        RefreshAdapters();
+                        // Now the laptop is on the device's range, so it can ask the device what model it is.
+                        if (!err && !demo) Identify.Start(dev, ip, table, afterConnect: true);
+                        ShowToast(msg, err);
+                        UpdateAll();
+                    }));
+                }
+                catch (InvalidOperationException) { }
             }) { IsBackground = true }.Start();
         }
 
