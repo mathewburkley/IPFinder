@@ -58,6 +58,14 @@ foreach ($method in 'arpreply', 'arp', 'ip', 'onvif') {
 $fallback.Observe($second, '192.0.2.51', 'arpscan')
 $fallback.Observe($second, '169.254.22.8', 'ip')
 Assert-Result ($fallback.Snapshot()[1].PrimaryIp -eq '192.0.2.51') 'Link-local alias leaves the factory address in place'
+# A camera with both kinds of address often answers ONVIF from the link-local one and lists both.
+$both = New-TestTable
+$both.Observe($first, '169.254.22.7', 'ip')
+$both.Observe($first, '169.254.22.7', 'onvif')
+$both.Observe($first, '192.0.2.45', 'onvif')
+$both.Observe($first, '169.254.22.7', 'ip')
+$camera = $both.Snapshot()[0]
+Assert-Result ($camera.PrimaryIp -eq '192.0.2.45' -and $camera.OtherIps[0] -eq '169.254.22.7') 'A listed normal IP is preferred over link-local'
 # Late ARP from the previous address after an announcement should not flip it back after 10 quiet seconds.
 $table.Observe($devices[3].Mac, '198.51.100.80', 'arp')
 # A router that answers ARP for everything (proxy ARP) keeps only the address it really uses.

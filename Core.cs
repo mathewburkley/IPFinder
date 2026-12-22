@@ -442,6 +442,9 @@ namespace IPFinder
             var now = DateTime.Now;
             // A link-local alias only takes over from a normal address if the device announces it.
             bool linkLocalAlias = !announced && U.IsLinkLocal(ip) && !U.IsLinkLocal(PrimaryIp);
+            // Prefer a new normal IP over link-local, even if the device only lists it (ONVIF): cameras often
+            // have both and answer from the link-local one. But if it just left that normal IP, wait for proof.
+            bool newNormal = U.IsLinkLocal(PrimaryIp) && !U.IsLinkLocal(ip) && ip != previousIp;
             if (ip == PrimaryIp)
             {
                 if (!answer && sent) replyOnly = false;
@@ -452,14 +455,12 @@ namespace IPFinder
                 SetPrimary(ip, sent, mono);
                 replyOnly = answer;
             }
-            else if (sent && !linkLocalAlias)
+            else if ((sent || newNormal) && !linkLocalAlias)
             {
-                // Prefer a new normal IP, but don't let a late packet from the old one undo a fallback.
-                bool newNormal = U.IsLinkLocal(PrimaryIp) && !U.IsLinkLocal(ip) && ip != previousIp;
                 if (announced || newNormal || replyOnly || !primarySent || mono - primaryHeard >= QuietSeconds)
                 {
-                    if (replyOnly) IpSeen.Remove(PrimaryIp);
-                    SetPrimary(ip, true, mono);
+                    if (replyOnly && sent) IpSeen.Remove(PrimaryIp);
+                    SetPrimary(ip, sent, mono);
                 }
                 // A late packet from the previous address shouldn't undo a fresh change.
                 else if (ip != previousIp) { pendingIp = ip; pendingHeard = mono; }
