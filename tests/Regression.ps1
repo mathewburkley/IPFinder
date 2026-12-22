@@ -151,6 +151,17 @@ foreach ($bad in '192.168.1.64.evil.example', '192.168.1.64." "\\server\share', 
     Assert-Result (!$valid::IsUsableHostIp($bad)) "Rejected as an IP: $bad"
 }
 
+# A device using the same IP as the laptop (often its Wi-Fi) must be shown as a conflict, not hidden.
+$own = New-TestTable
+$own.SetOwn([string[]]@('02:00:00:00:00:02'), [string[]]@('192.0.2.108'))
+$own.Observe($first, '192.0.2.108', 'announce')
+$own.Observe('02:00:00:00:00:02', '192.0.2.108', 'arp')
+$clash = $own.Snapshot()
+Assert-Result ($clash.Count -eq 1 -and $clash[0].UsesLaptopIp -and $clash[0].SameIpAs[0] -eq 'this laptop') 'Device sharing the laptop IP is shown'
+$own.SetOwn([string[]]@('02:00:00:00:00:02'), [string[]]@())
+$clash = $own.Snapshot()
+Assert-Result (!$clash[0].UsesLaptopIp -and !$clash[0].SameIpAs.Count) 'Conflict clears when the laptop gives up the IP'
+
 # Connect reuses an existing link-local address when talking to a link-local device.
 $adapter = [Activator]::CreateInstance($app.GetType('IPFinder.AdapterInfo'))
 $adapter.Mac = '00:E0:4C:68:01:02'

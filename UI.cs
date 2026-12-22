@@ -735,9 +735,7 @@ namespace IPFinder
             RefreshAdapters();
             var a = Current;
             if (a == null) { ShowToast("No Ethernet port found. Plug in a USB Ethernet adapter.", true); return; }
-            List<string> macs, ips;
-            if (demo) { macs = new List<string> { a.Mac }; ips = new List<string>(); } else AdapterInfo.AllOwn(out macs, out ips);
-            table.SetOwn(macs, ips);
+            if (demo) table.SetOwn(new[] { a.Mac }, new string[0]); else RefreshOwnAddresses();
             table.Clear();
             Identify.Reset();
 
@@ -750,6 +748,15 @@ namespace IPFinder
             scanStart = U.NowSec();
             state = ScanState.Scanning;
             UpdateAll();
+        }
+
+        // The laptop's own MACs and IPs, so it never lists itself and can spot a device using the same IP.
+        // Checked again every two seconds, so turning Wi-Fi off clears a conflict.
+        void RefreshOwnAddresses()
+        {
+            List<string> macs, ips;
+            AdapterInfo.AllOwn(out macs, out ips);
+            if (macs.Count > 0) table.SetOwn(macs, ips);
         }
 
         void StopScan()
@@ -771,7 +778,7 @@ namespace IPFinder
             if (toast.Visible && now > toastUntil) toast.Visible = false;
             if (now - lastSlow < 0.3) return;
             lastSlow = now;
-            if (now - lastAdapter > 2) RefreshAdapters();
+            if (now - lastAdapter > 2) { RefreshAdapters(); if (!demo && scanAdapterId != null) RefreshOwnAddresses(); }
             var changes = table.SnapshotIfChanged(ref lastVersion);
             if (changes != null)
             {
@@ -787,7 +794,7 @@ namespace IPFinder
         string ReachableIp(Device d)
         {
             var a = Current;
-            if (a == null || d.PrimaryIp == null) return null;
+            if (a == null || d.PrimaryIp == null || d.UsesLaptopIp) return null;
             return a.OnLink(U.IpToUint(d.PrimaryIp)) ? d.PrimaryIp : null;
         }
 
@@ -808,10 +815,11 @@ namespace IPFinder
             bool hasIp = d?.PrimaryIp != null;
             bool wrongPort = scanAdapterId != null && selectedAdapterId != scanAdapterId;
             copyIp.Enabled = hasIp;
-            connect.Enabled = hasIp && !busyConnecting && Current != null && !wrongPort;
+            connect.Enabled = hasIp && !d.UsesLaptopIp && !busyConnecting && Current != null && !wrongPort;
             connect.Text = busyConnecting ? "Setting up laptop…" :
                 d != null && d.Key == connectedKey ? "Open web page again" : "Connect & open web page";
             connectHint.Text = wrongPort ? "Scan again on this adapter before connecting." :
+                hasIp && d.UsesLaptopIp ? "Your laptop already uses this IP, often on Wi-Fi. Turn Wi-Fi off or change the laptop’s IP first." :
                 hasIp && d.SameIpAs.Count > 0 ? "Another device uses this IP too. Unplug one first, or Connect may reach the wrong device." :
                 d != null && !hasIp && d.Dhcp ? "Waiting for DHCP. Connect the device to a DHCP network or use its maker’s tool to set an IP." :
                 "Connect may change your laptop IP. Use Restore or close IP Finder to undo it.";
@@ -917,7 +925,7 @@ namespace IPFinder
         {
             var ip = dev == null ? null : dev.PrimaryIp;
             var a = Current;
-            if (ip == null || a == null || a.Id != scanAdapterId || busyConnecting) return;
+            if (ip == null || dev.UsesLaptopIp || a == null || a.Id != scanAdapterId || busyConnecting) return;
             busyConnecting = true;
             UpdateAll();
             var avoid = table.AllKnownIps();   // includes gateways reported by any device on the switch

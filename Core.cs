@@ -360,6 +360,7 @@ namespace IPFinder
         public string Mask, Gateway;   // only when the device reported its own settings (e.g. Hikvision/Dahua discovery)
         public string Location;        // its UPnP description page, from its UPnP announcement
         public List<string> SameIpAs = new List<string>();   // MACs of other devices with the same main IP (filled by Snapshot)
+        public bool UsesLaptopIp;      // one of the laptop's own adapters has this IP too (filled by Snapshot)
         public DateTime First, Last;
         public int Packets;
 
@@ -503,9 +504,11 @@ namespace IPFinder
         {
             lock (L)
             {
+                var newIps = new HashSet<string>(ips);
+                if (!OwnIps.SetEquals(newIps)) version++;   // a conflict may have started or ended
                 OwnMacs.Clear(); OwnIps.Clear();
                 foreach (var m in macs) OwnMacs.Add(U.NormMac(m));
-                foreach (var i in ips) OwnIps.Add(i);
+                OwnIps.UnionWith(newIps);
             }
         }
 
@@ -572,25 +575,18 @@ namespace IPFinder
             x.Names.Add(name);
         }
 
-        bool Skip(string mac, string ip)
-        {
-            if (OwnMacs.Contains(mac)) return true;
-            if (ip != null && OwnIps.Contains(ip)) return true;
-            return false;
-        }
-
         public void Observe(string mac, string ip, string method)
         {
             lock (L)
             {
-                if (Skip(mac, ip)) return;
+                if (OwnMacs.Contains(mac)) return;
                 var x = Get(mac);
                 if (method != null) x.Methods.Add(method == "arpreply" ? "arp" : method);
                 if (U.IsUsableHostIp(ip))
                 {
                     // An ARP probe asks if an address is free. Don't assign it to this
                     // device or merge it with a different device already using it.
-                    if (method == "probe") RememberQuestion(x, ip);
+                    if (method == "probe") { if (!OwnIps.Contains(ip)) RememberQuestion(x, ip); }
                     else AddIp(x, ip, method);
                 }
                 version++;
@@ -608,7 +604,7 @@ namespace IPFinder
         {
             lock (L)
             {
-                if (Skip(mac, null) || !U.IsUsableHostIp(ip) || OwnIps.Contains(ip)) return;   // asking for the laptop isn't useful info
+                if (OwnMacs.Contains(mac) || !U.IsUsableHostIp(ip) || OwnIps.Contains(ip)) return;   // asking for the laptop isn't useful info
                 RememberQuestion(Get(mac), ip);
                 version++;
             }
@@ -618,7 +614,7 @@ namespace IPFinder
         {
             lock (L)
             {
-                if (Skip(mac, null)) return;
+                if (OwnMacs.Contains(mac)) return;
                 Device x;
                 if (!d.TryGetValue(mac, out x)) x = Get(mac);
                 string before = string.Join("|", x.Names);
@@ -643,7 +639,7 @@ namespace IPFinder
         {
             lock (L)
             {
-                if (Skip(mac, ip)) return;
+                if (OwnMacs.Contains(mac)) return;
                 var x = Get(mac);
                 x.Methods.Add("discovery");
                 if (U.IsUsableHostIp(ip)) AddIp(x, ip, "discovery");
@@ -661,7 +657,7 @@ namespace IPFinder
         {
             lock (L)
             {
-                if (Skip(mac, null)) return;
+                if (OwnMacs.Contains(mac)) return;
                 var x = Get(mac);
                 x.Dhcp = true;
                 x.Methods.Add("dhcp");
@@ -710,6 +706,7 @@ namespace IPFinder
                 if (lastVersion == version) return null;
                 lastVersion = version;
                 list = d.Values.OrderBy(v => v.First).Select(v => v.Clone()).ToList();
+                foreach (var x in list) x.UsesLaptopIp = x.Mac != null && x.PrimaryIp != null && OwnIps.Contains(x.PrimaryIp);
             }
             // Group once by main IP. Only devices in the same group need comparing.
             var groups = list.Where(x => x.Mac != null && x.PrimaryIp != null).GroupBy(x => x.PrimaryIp);
@@ -719,6 +716,7 @@ namespace IPFinder
                 foreach (var x in group)
                     x.SameIpAs = group.Where(other => other != x).Select(other => other.Mac).ToList();
             }
+            foreach (var x in list) if (x.UsesLaptopIp) x.SameIpAs.Add("this laptop");
             return list;
         }
 
@@ -1708,7 +1706,7 @@ namespace IPFinder
                 foreach (var ip in KnownDefaults)
                 {
                     if (stop) break;
-                    if (targets.Contains(ip) || otherGw.Contains(ip)) continue;
+                    if (targets.Contains(ip) || otherGw.Contains(ip) || t.IsOwnIp(ip)) continue;
                     uint v = U.IpToUint(ip);
                     if (!onOurLink(v) && Routes.Add(ip + "/32", idx)) routes.Add(ip + "/32");
                     targets.Add(ip);
