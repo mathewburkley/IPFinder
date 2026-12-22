@@ -35,9 +35,9 @@ namespace IPFinder
         bool blinking => blinkTask != null;
 
         const string SwitchSteps =
-            "1. Unplug the device and connect the drop to your laptop.\n\n" +
-            "2. Press Find switch. It listens for up to two minutes.\n\n" +
-            "3. Nothing found? Blink the port light and watch the switch.";
+            "1. Connect the Ethernet cable you want to trace to your laptop.\n\n" +
+            "2. Select your network adapter and click Find switch. Discovery may take up to two minutes.\n\n" +
+            "3. If no switch is detected, use Blink port light to locate the physical switch port.";
 
         void SetupSwitch()
         {
@@ -46,9 +46,11 @@ namespace IPFinder
             portPanel.Controls.AddRange(new Control[] { heading, portLine, nameLine, hint, more, copy });
             announcement.Controls.AddRange(new Control[] { announcementTitle, details });
             activity.Controls.AddRange(new Control[] { activityTitle, activityInfo, blink });
-            announcementTitle.Text = "Switch announcement";
-            activityTitle.Text = "Port activity light";
-            switchNote.Text = "Switch identification requires LLDP or CDP on a managed switch. IP Finder cannot test PoE or cable wiring.";
+            activityInfo.Text = "Identify the physical switch port by cycling your laptop's Ethernet connection for up to one minute. " +
+                "Watch for the corresponding link LED to turn off and on. IP Finder waits five seconds after the link returns before repeating.";
+            switchNote.Text = "Automatic switch identification requires a managed switch with LLDP or CDP enabled. " +
+                "Unmanaged switches are not supported for automatic identification.\n" +
+                "IP Finder does not verify PoE delivery, cable wiring, or cable integrity.";
             announcement.Paint += (s, e) => DrawAnnouncement(e.Graphics);
             deviceTab.Click += (s,e) => SelectMode(false);
             switchTab.Click += (s,e) => SelectMode(true);
@@ -166,20 +168,22 @@ namespace IPFinder
             }
 
             bool looking = search != null, found = result != null;
-            heading.ForeColor = !up || failed ? Theme.Error : found && result.IsBridge ? Theme.Live :
+            bool disconnected = !up && !blinking;
+            heading.ForeColor = disconnected || failed ? Theme.Error : found && result.IsBridge ? Theme.Live :
                   searched ? Theme.Warning : Theme.Ink;
-            heading.Text = !up ? "Cable disconnected" :
+            heading.Text = disconnected ? "No Ethernet connection" :
                 looking ? (cancel.IsCancellationRequested ? "Stopping…" : "Listening for a switch…") :
                 failed ? "Couldn't listen on this adapter" :
                 found ? (result.IsBridge ? "●  Switch found via " : "Network neighbour found via ") + result.Protocol :
-                searched ? "Switch unidentified" : "Plug into the drop";
+                searched ? "Switch unidentified" : "Switch discovery";
             nameLine.Text = found ? result.Name ?? result.Mac ?? result.Source : "";
             portLine.Text = found ? result.Port ?? "Port unknown" : "";
-            hint.Text = looking ? "This can take about two minutes. Keep the cable connected." :
-                failed ? "Check the selected Ethernet adapter and administrator access, then try again." :
-                found ? (result.IsBridge ? result.Model ?? result.Description ?? Vendors.Lookup(result.Mac ?? result.Source)
-                    : "This device did not confirm it is a switch.") :
-                searched ? "This may be an unmanaged switch, or switch discovery may be turned off." : SwitchSteps;
+            if (looking) hint.Text = "This can take about two minutes. Keep the cable connected.";
+            else if (failed) hint.Text = "Check the selected Ethernet adapter and administrator access, then try again.";
+            else if (found) hint.Text = result.IsBridge ? result.Model ?? result.Description ?? Vendors.Lookup(result.Mac ?? result.Source)
+                : "This device did not confirm it is a switch.";
+            else if (searched) hint.Text = "This may be an unmanaged switch, or switch discovery may be turned off. " +
+                "Use Blink port light to locate the physical port.";
 
             find.Text = looking ? "Stop" : searched || failed ? "Scan again" : "Find switch";
             find.Enabled = looking ? !cancel.IsCancellationRequested : up && !blinking;
@@ -188,7 +192,7 @@ namespace IPFinder
             nameLine.Visible = portLine.Visible = more.Visible = copy.Visible = found;
             more.Text = expanded ? "Hide details" : "More details";
             details.Visible = found && expanded;
-            announcementTitle.Text = details.Visible ? "Switch details" : "Switch announcement";
+            announcementTitle.Text = details.Visible ? "Switch details" : "Switch information";
             if (details.Tag != result)
             {
                 details.Text = result?.Details() ?? "";
@@ -199,9 +203,7 @@ namespace IPFinder
             blink.Text = !blinking ? "Blink port light" : stopBlink ? "Stopping…" : "Stop blinking";
             blink.Style = blinking ? FlatButton.Kind.Primary : FlatButton.Kind.Secondary;
             activityTitle.Text = blinking ? "Blinking port light    " +
-                TimeSpan.FromSeconds(Math.Max(0, BlinkSeconds - (int)elapsed.Elapsed.TotalSeconds)).ToString(@"mm\:ss") : "Port activity light";
-            activityInfo.Text = blinking ? "Look for the one port whose light goes fully off, then comes back, about every ten seconds." :
-                "Restarts your laptop’s Ethernet about every ten seconds for a minute, so its port light goes off and on.";
+                TimeSpan.FromSeconds(Math.Max(0, BlinkSeconds - (int)elapsed.Elapsed.TotalSeconds)).ToString(@"mm\:ss") : "Port identification";
             PlaceSwitchControls();
         }
 
@@ -216,24 +218,37 @@ namespace IPFinder
 
         void PlaceSwitchControls()
         {
-            bool compact = card.Height < Theme.S(400) || card.Width < Theme.S(850);
-            int gap = Theme.S(compact ? 9 : 18), x = Theme.S(compact ? 12 : 24);
-            int w = card.Width, noteH = Theme.S(compact ? 34 : 27);
+            bool compact = card.Height < Theme.S(425) || card.Width < Theme.S(850);
+            int gap = Theme.S(compact ? 8 : 16), x = Theme.S(compact ? 10 : 22);
+            int row = Theme.S(compact ? 30 : 38), labelH = Theme.S(compact ? 23 : 30);
+            int w = card.Width, noteH = switchNote.GetPreferredSize(new Size(w, 0)).Height;
             switchNote.SetBounds(0, card.Height - noteH, w, noteH);
-            int activityH = Theme.S(compact ? 78 : 114);
+
+            int blinkWidth = Theme.S(compact ? 154 : 173), padY = Theme.S(compact ? 5 : 17);
+            int textWidth = w - 3*x - blinkWidth;
+            activityTitle.Font = announcementTitle.Font = Theme.F(compact ? 11 : 13, Theme.W.Semibold);
+            activityInfo.Font = Theme.F(compact ? 9.5f : 10);
+            int textH = activityInfo.GetPreferredSize(new Size(textWidth, 0)).Height;
+            int activityH = labelH + textH + 2 * padY;
             activity.SetBounds(0, switchNote.Top - gap - activityH, w, activityH);
+            blink.SetBounds(w - x - blinkWidth, (activityH - row) / 2, blinkWidth, row);
+            activityTitle.SetBounds(x, padY, textWidth, labelH);
+            activityInfo.SetBounds(x, activityTitle.Bottom, textWidth, textH);
+
             int left = (w - gap) * 56 / 100;
             portPanel.SetBounds(0, 0, left, activity.Top - gap);
             announcement.SetBounds(left + gap, 0, w - gap - left, portPanel.Height);
-            int row = Theme.S(compact ? 32 : 38);
             int inner = left - 2*x;
-            int labelH = Theme.S(compact ? 23 : 31);
             heading.SetBounds(x, x, inner, labelH);
             copy.SetBounds(x, portPanel.Height - x - row, Theme.S(164), row);
             more.SetBounds(copy.Right + gap, copy.Top, Theme.S(137), row);
             if (result == null)
             {
                 hint.SetBounds(x, heading.Bottom, inner, portPanel.Height - x - heading.Bottom);
+                bool tight = hint.Height < Theme.S(128);
+                hint.Font = Theme.F(tight ? 9 : compact || hint.Height < Theme.S(160) ? 9.5f : 10.5f);
+                if (search == null && !failed && !searched)
+                    hint.Text = tight ? SwitchSteps.Replace("\n\n", "\n") : SwitchSteps;
             }
             else
             {
@@ -251,13 +266,9 @@ namespace IPFinder
                 portLine.Font = Theme.F(pt, monospace: true);
                 nameLine.Font = Theme.F(compact ? 12 : 17, Theme.W.Bold);
             }
-            hint.Font = Theme.F(compact ? 9.5f : 10.5f);
             announcementTitle.SetBounds(x, x, announcement.Width - 2*x, labelH);
-            details.SetBounds(x, announcementTitle.Bottom + Theme.S(6), announcementTitle.Width,
-                announcement.Height - announcementTitle.Bottom - x - Theme.S(6));
-            blink.SetBounds(w - x - Theme.S(173), (activityH - row) / 2, Theme.S(173), row);
-            activityTitle.SetBounds(x, compact ? Theme.S(5) : x, blink.Left - 2*x, labelH);
-            activityInfo.SetBounds(x, activityTitle.Bottom, activityTitle.Width, activityH - activityTitle.Bottom - Theme.S(6));
+            int top = announcementTitle.Bottom + Theme.S(4);
+            details.SetBounds(x, top, announcementTitle.Width, announcement.Height - top - x);
         }
 
         void DrawAnnouncement(Graphics g)
@@ -281,8 +292,7 @@ namespace IPFinder
             }
         }
 
-        // Restarts the laptop's Ethernet adapter about every ten seconds, so the light on its switch port
-        // goes dark and comes back. Cisco switches shut a port after five drops in ten seconds, so keep it slow.
+        // Restart time varies. Wait five seconds after the link returns before the next restart.
         const int BlinkSeconds = 60;
 
         void StartBlink()
@@ -291,8 +301,8 @@ namespace IPFinder
             var a = Current;
             if (a == null || !a.Up || search != null || cableId != a.Id) return;
             if (NetConfig.Pending) { ShowToast("Press Restore first, so the laptop has its own network settings back.", true); return; }
-            string warning = "IP Finder will restart your laptop's Ethernet adapter about every ten seconds for up to a minute. " +
-                "The light on its switch port should go off and come back on each time.\n\n" +
+            string warning = "IP Finder will restart your laptop's Ethernet adapter repeatedly for up to one minute. " +
+                "It waits five seconds after the link returns before restarting again.\n\n" +
                 "Anything using this adapter (" + a.Name + ") will disconnect while it runs. Your IP settings stay the same.";
             if (SystemInformation.TerminalServerSession)
                 warning += "\n\nYou're using this laptop over Remote Desktop. You may lose this session until blinking stops.";

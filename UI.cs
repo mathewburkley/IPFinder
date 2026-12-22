@@ -441,7 +441,7 @@ namespace IPFinder
             int aw = Math.Min(Theme.S(compact ? 325 : 238), command.Left - pad - Theme.S(8));
             adapter.SetBounds(command.Left - Theme.S(8) - aw, top, aw, command.Height);
             title.Text = switchMode ? "Trace switch port" : "Discover devices";
-            subtitle.Text = switchMode ? "Identify the switch and port for the cable connected to your laptop." :
+            subtitle.Text = switchMode ? "Identify the network switch and physical port connected to your Ethernet cable." :
                 "Discover cameras, access controllers, and other network devices.";
             title.Visible = subtitle.Visible = !compact;
             title.SetBounds(pad, top - Theme.S(4), Math.Max(1, adapter.Left - pad - gap), Theme.S(35));
