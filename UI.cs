@@ -569,19 +569,25 @@ namespace IPFinder
         // ---------------------------------------------------------- export
         static string DeviceCount(int n) { return n + (n == 1 ? " device" : " devices"); }
 
+        bool CheckTicks()
+        {
+            if (!grid.NeedsRetick) return true;
+            ShowToast("A ticked IP no longer identifies one device. Tick the devices you want to export again.", true);
+            return false;
+        }
+
         void ShowExportMenu()
         {
-            if (grid.NeedsRetick)
-            {
-                ShowToast("A ticked IP no longer identifies one device. Tick the devices you want to export again.", true);
-                return;
-            }
-            var list = grid.ExportDevices();
-            if (list.Count == 0) return;
+            if (!CheckTicks()) return;
+            // Discovery continues while the menu or Save dialog is open. Recheck before writing.
             var menu = MenuRenderer.CreateMenu();
-            menu.Items.Add("Copy to clipboard", null, (s, e) => CopyText(Delimited(ExportRows(list), '\t'), DeviceCount(list.Count)));
-            menu.Items.Add("Save as CSV file (Excel)…", null, (s, e) => BeginInvoke(new Action(() => SaveDeviceList(list, true))));
-            menu.Items.Add("Save as text file (Notepad)…", null, (s, e) => BeginInvoke(new Action(() => SaveDeviceList(list, false))));
+            menu.Items.Add("Copy to clipboard", null, (s, e) => {
+                if (!CheckTicks()) return;
+                var list = grid.ExportDevices();
+                if (list.Count > 0) CopyText(Delimited(ExportRows(list), '\t'), DeviceCount(list.Count));
+            });
+            menu.Items.Add("Save as CSV file (Excel)…", null, (s, e) => BeginInvoke(new Action(() => SaveDeviceList(true))));
+            menu.Items.Add("Save as text file (Notepad)…", null, (s, e) => BeginInvoke(new Action(() => SaveDeviceList(false))));
             menu.Show(export, new Point(0, 0), ToolStripDropDownDirection.AboveRight);
         }
 
@@ -632,7 +638,7 @@ namespace IPFinder
             }));
         }
 
-        void SaveDeviceList(List<Device> list, bool csv)
+        void SaveDeviceList(bool csv)
         {
             string extension = csv ? "csv" : "txt";
             using (var dialog = new SaveFileDialog {
@@ -641,7 +647,9 @@ namespace IPFinder
                 FileName = "IP Finder devices " + DateTime.Now.ToString("yyyy-MM-dd HHmm") + "." + extension
             })
             {
-                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                if (dialog.ShowDialog(this) != DialogResult.OK || !CheckTicks()) return;
+                var list = grid.ExportDevices();
+                if (list.Count == 0) return;
                 try
                 {
                     var rows = ExportRows(list);

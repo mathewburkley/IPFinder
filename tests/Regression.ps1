@@ -151,6 +151,24 @@ try {
     $form = $app.GetType('IPFinder.MainForm')
     $rows = $form.GetMethod('ExportRows', [Reflection.BindingFlags]'Static,NonPublic').Invoke($null, (,$picked))
     Assert-Result ($rows.Count -eq 2 -and $rows[1].Length -eq 8 -and $rows[1][3] -eq 'Workshop Entrance Camera') 'One clean model field for all formats'
+
+    # The second MAC might arrive in a later refresh, while its row is hidden by a search.
+    $later = New-TestTable
+    $grid.RefreshRows($later.Snapshot(), '')
+    $later.ObserveIpOnly('192.0.2.64', 'onvif', $null)
+    $grid.RefreshRows($later.Snapshot(), '')
+    $toggle.Invoke($grid, @($grid.Selected))
+    $later.Observe($first, '192.0.2.64', 'arp')
+    $grid.RefreshRows($later.Snapshot(), '')
+    Assert-Result (!$grid.NeedsRetick -and $grid.ExportDevices()[0].Mac -eq $first) 'Tick follows a unique MAC'
+    $later.Observe($second, '192.0.2.64', 'arp')
+    $grid.RefreshRows($later.Snapshot(), $first)
+    Assert-Result ($grid.NeedsRetick -and !$grid.TickCount -and !$grid.ExportDevices().Count) 'A later duplicate blocks export even when filtered out'
+    $toggle.Invoke($grid, @($grid.Selected))
+    $grid.RefreshRows($later.Snapshot(), '')
+    Assert-Result (!$grid.NeedsRetick -and $grid.ExportDevices()[0].Mac -eq $first) 'A deliberate MAC tick survives the same duplicate'
+    $grid.RefreshRows((New-TestTable).Snapshot(), '')
+    Assert-Result (!$grid.NeedsRetick -and !$grid.TickCount) 'A new scan clears tick history'
 }
 finally { $grid.Dispose() }
 

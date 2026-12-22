@@ -10,9 +10,9 @@ namespace IPFinder
     class DeviceGrid : DataGridView
     {
         const int Model = 0, Ip = 1, Maker = 2, Mac = 3, Status = 4, Tick = 5;
-        // Ticked devices for Export, remembered by device key (like the selection) so a tick
-        // stays with its device when rows re-sort or move.
-        readonly HashSet<string> ticked = new HashSet<string>();
+        // Current row key -> the key the tech actually ticked. If we guessed a MAC from an
+        // IP-only row, keep checking that IP in case a second MAC turns up later.
+        readonly Dictionary<string, string> ticked = new Dictionary<string, string>();
         public bool NeedsRetick { get; private set; }
         public event Action TicksChanged;
         int sortBy = -1;
@@ -162,7 +162,7 @@ namespace IPFinder
         public List<Device> ExportDevices()
         {
             if (NeedsRetick) return new List<Device>();
-            return ticked.Count == 0 ? devices : devices.Where(d => ticked.Contains(d.Key)).ToList();
+            return ticked.Count == 0 ? devices : devices.Where(d => ticked.ContainsKey(d.Key)).ToList();
         }
 
         List<string> ShownKeys() { return Rows.Cast<DataGridViewRow>().Select(r => ((Device)r.Tag).Key).ToList(); }
@@ -170,7 +170,7 @@ namespace IPFinder
         void ToggleTick(Device d)
         {
             NeedsRetick = false;
-            if (!ticked.Remove(d.Key)) ticked.Add(d.Key);
+            if (!ticked.Remove(d.Key)) ticked.Add(d.Key, d.Key);
             InvalidateColumn(Tick);
             TicksChanged?.Invoke();
         }
@@ -181,8 +181,8 @@ namespace IPFinder
             var shown = ShownKeys();
             if (shown.Count == 0) return;
             NeedsRetick = false;
-            bool all = shown.All(ticked.Contains);
-            foreach (var key in shown) { if (all) ticked.Remove(key); else ticked.Add(key); }
+            bool all = shown.All(ticked.ContainsKey);
+            foreach (var key in shown) { if (all) ticked.Remove(key); else ticked[key] = key; }
             InvalidateColumn(Tick);
             TicksChanged?.Invoke();
         }
@@ -206,13 +206,14 @@ namespace IPFinder
             if (devices.Count == 0) { selectedKey = null; ticked.Clear(); NeedsRetick = false; }
             if (selectedKey == null && devices.Count > 0) selectedKey = devices[0].Key;
             selectedKey = Follow(selectedKey) ?? selectedKey;
-            foreach (var key in ticked.Where(k => k.StartsWith("ip:")).ToList())
+            foreach (var tick in ticked.Where(t => t.Value.StartsWith("ip:")).ToList())
             {
-                var next = Follow(key);
-                if (next == key) continue;
-                ticked.Remove(key);
-                if (next == null) NeedsRetick = true;
-                else ticked.Add(next);
+                var next = Follow(tick.Value);
+                if (next == tick.Key) continue;
+                ticked.Remove(tick.Key);
+                // Never transfer a tick from one MAC to another, even if the old IP disappeared.
+                if (next == null || tick.Key != tick.Value) NeedsRetick = true;
+                else if (!ticked.ContainsKey(next)) ticked.Add(next, tick.Value);
             }
 
             var visible = devices.Where(d => Matches(d, filter));
@@ -337,10 +338,10 @@ namespace IPFinder
             if (e.RowIndex < 0)
             {
                 var shown = ShownKeys();
-                on = shown.Count > 0 && shown.All(ticked.Contains);
-                some = !on && shown.Any(ticked.Contains);
+                on = shown.Count > 0 && shown.All(ticked.ContainsKey);
+                some = !on && shown.Any(ticked.ContainsKey);
             }
-            else on = ticked.Contains(((Device)Rows[e.RowIndex].Tag).Key);
+            else on = ticked.ContainsKey(((Device)Rows[e.RowIndex].Tag).Key);
 
             int size = Theme.S(16);
             var box = new Rectangle(e.CellBounds.Left + (e.CellBounds.Width - size) / 2,
