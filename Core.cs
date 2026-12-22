@@ -2115,11 +2115,10 @@ namespace IPFinder
         public static List<string> SettingsLines(AdapterInfo a)
         {
             var lines = new List<string> { "dhcp=" + (a.Dhcp ? "1" : "0") };
-            // Windows adds a 169.254.x.x address by itself when it has nothing better, so that one isn't a
-            // setting. If it's the only address and DHCP is off, someone typed it in, so keep it.
-            var typed = a.Addrs.Where(kv => !U.IsLinkLocal(kv.Key)).ToList();
-            if (typed.Count == 0 && !a.Dhcp) typed = a.Addrs;
-            lines.AddRange(typed.Select(kv => "addr=" + kv.Key + "/" + kv.Value));
+            // A static adapter can have a manually entered 169.254 address alongside other addresses.
+            // Only skip the automatic fallback address when the adapter is using DHCP.
+            foreach (var kv in a.Addrs)
+                if (!a.Dhcp || !U.IsLinkLocal(kv.Key)) lines.Add("addr=" + kv.Key + "/" + kv.Value);
             lines.AddRange(a.Gateways.Select(g => "gw=" + g));
             return lines;
         }

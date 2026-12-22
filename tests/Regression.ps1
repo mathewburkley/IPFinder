@@ -186,13 +186,15 @@ function New-Adapter([bool]$dhcp, [string[]]$ips, [string[]]$gateways) {
 }
 $static = New-Adapter $false @('192.0.2.10', '192.0.2.11', '169.254.9.9') @('192.0.2.1')
 $saved = $net::SettingsLines($static)
-Assert-Result (($saved -join ' ') -eq 'dhcp=0 addr=192.0.2.10/255.255.255.0 addr=192.0.2.11/255.255.255.0 gw=192.0.2.1') 'Backup lists every static setting'
+Assert-Result (($saved -join ' ') -eq 'dhcp=0 addr=192.0.2.10/255.255.255.0 addr=192.0.2.11/255.255.255.0 addr=169.254.9.9/255.255.255.0 gw=192.0.2.1') 'Backup lists every static setting'
 Assert-Result ($net::SameSettings($saved, $static)) 'Unchanged static settings recognised'
-Assert-Result (!$net::SameSettings($saved, (New-Adapter $false @('192.0.2.10') @('192.0.2.1')))) 'Missing second address noticed'
-Assert-Result (!$net::SameSettings($saved, (New-Adapter $false @('192.0.2.10', '192.0.2.11') @()))) 'Missing gateway noticed'
+Assert-Result (!$net::SameSettings($saved, (New-Adapter $false @('192.0.2.10', '169.254.9.9') @('192.0.2.1')))) 'Missing second address noticed'
+Assert-Result (!$net::SameSettings($saved, (New-Adapter $false @('192.0.2.10', '192.0.2.11') @('192.0.2.1')))) 'Missing secondary link-local address noticed'
+Assert-Result (!$net::SameSettings($saved, (New-Adapter $false @('192.0.2.10', '192.0.2.11', '169.254.9.9') @()))) 'Missing gateway noticed'
 Assert-Result (!$net::SameSettings($saved, (New-Adapter $true @('192.0.2.10', '192.0.2.11') @('192.0.2.1')))) 'Static to DHCP noticed'
 $typed = $net::SettingsLines((New-Adapter $false @('169.254.1.5') @()))
 Assert-Result ($typed -contains 'addr=169.254.1.5/255.255.255.0') 'A typed-in link-local address is kept'
+Assert-Result (($net::SettingsLines((New-Adapter $true @('169.254.1.5') @())) -join ' ') -eq 'dhcp=1') 'Automatic DHCP fallback is not a static setting'
 $auto = $net::SettingsLines((New-Adapter $true @('192.0.2.77') @('192.0.2.1')))
 Assert-Result ($net::SameSettings($auto, (New-Adapter $true @() @()))) 'DHCP counts as original while waiting for an address'
 Assert-Result (!$net::SameSettings($auto, (New-Adapter $false @('192.0.2.77') @('192.0.2.1')))) 'DHCP to static noticed'
