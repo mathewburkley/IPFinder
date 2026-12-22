@@ -160,9 +160,9 @@ settings (`ipconfig /all`) first and compare them after each check.
 - On a UniFi and a Cisco switch, the right port's light goes off and on about every ten seconds. On
   Cisco, `show interfaces status err-disabled` stays empty afterwards.
 - Press **Stop blinking**, then try closing the window with **X** during a blink. The adapter is on both times.
-- End IP Finder in Task Manager while the light is off. The adapter comes back by itself. Reopen IP Finder:
-  it says the settings were restored.
-- Hold the power button to cut the laptop off while the light is off. The adapter is on after it starts again.
+- Click **X** twice while the light is off. The window should finish stopping before it closes.
+  Reopen IP Finder and check that the adapter is available and no backup still needs restoring.
+- Shut down normally during a blink. After Windows starts, check the adapter and the saved IP settings.
 - Repeat with a static IP, a second IP and a USB Ethernet adapter.
 
 For a quick fallback, close the test build with its **X** and allow restoration to finish before

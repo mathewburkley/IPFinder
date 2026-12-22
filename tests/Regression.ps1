@@ -218,6 +218,29 @@ foreach ($wired in $app.GetType('IPFinder.AdapterInfo')::ListWired()) {
     Assert-Result ($power::InstanceId($wired.Id) -match '^[^"]+\\[^"]+$') "Hardware ID found for $($wired.Name)"
 }
 
+# Simulate a slow adapter restart in an unseen demo window. No hardware commands run.
+$instance = [Reflection.BindingFlags]'Instance,NonPublic'
+$net::DemoMode = $true
+$window = [Activator]::CreateInstance($form, [object[]]@($true))
+try {
+    $null = $window.Handle
+    $form.GetMethod('SelectMode', $instance).Invoke($window, @($true))
+    $restart = [Threading.Tasks.TaskCompletionSource[string]]::new()
+    $form.GetField('blinkTask', $instance).SetValue($window, $restart.Task)
+    $window.Close()
+    Assert-Result (!$window.IsDisposed -and $form.GetField('stopBlink', $instance).GetValue($window)) 'Close requests a stop and waits for Blink'
+    $window.Close()
+    Assert-Result (!$window.IsDisposed) 'A second close still waits for Blink'
+    $restart.SetResult($null)
+    $form.GetMethod('UpdateAll', $instance).Invoke($window, $null)
+    [Windows.Forms.Application]::DoEvents()
+    Assert-Result $window.IsDisposed 'Window closes when Blink finishes'
+}
+finally {
+    $window.Dispose()
+    $net::DemoMode = $false
+}
+
 # Pktmon fallback adapter matching: multi-layer NIC works, Wi-Fi-only never leaks, identical dongle picks by MAC.
 $pktmon = $app.GetType('IPFinder.Pktmon')
 $m1 = $pktmon::MatchInterfaces([string[]]@('Wi-Fi 11-22-33-44-55-66', 'Realtek USB GbE 00-E0-4C-68-01-02', 'Realtek USB GbE 00:E0:4C:68:01:02'), $adapter)

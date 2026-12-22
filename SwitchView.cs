@@ -141,6 +141,7 @@ namespace IPFinder
                 RefreshAdapters();
                 a = Current;
                 if (problem != null) { Log.Write("Blink: " + problem); ShowToast(problem, true); }
+                if (closeRequested) { BeginInvoke(new Action(Close)); return; }
             }
             bool up = a != null && a.Up;
             // The link drops on purpose while blinking, so that doesn't mean the cable was moved.
@@ -309,6 +310,9 @@ namespace IPFinder
             Func<bool> done = () => stopBlink || timer.Elapsed.TotalSeconds >= BlinkSeconds;
             if (demo) { while (!done()) Thread.Sleep(100); return null; }
 
+            // Settings may have changed while the confirmation was open.
+            a = AdapterInfo.Refresh(a.Id);
+            if (a == null || a.Index < 0 || !a.Up) return "Check the adapter and cable before blinking.";
             var hardware = AdapterPower.InstanceId(a.Id);
             if (hardware == null) return "Windows can't restart this adapter.";
             NetConfig.Save(a, restarting: true);
@@ -321,7 +325,7 @@ namespace IPFinder
                     // Never go round again until the adapter is back.
                     if (!AdapterPower.TurnOn(a.Id)) problem = "Windows hasn't started the adapter again. Restart the laptop to bring it back.";
                     else if (!restarted) problem = "Windows couldn't restart this adapter, so the port light can't be blinked.";
-                    else if (!AdapterPower.WaitFor(a.Id, true, 15000, () => closing) && !closing) problem = "The link didn't come back. Check the cable.";
+                    else if (!AdapterPower.WaitFor(a.Id, true, 15000, () => closeRequested) && !closeRequested) problem = "The link didn't come back. Check the cable.";
                     var lit = Stopwatch.StartNew();
                     while (problem == null && !done() && lit.ElapsedMilliseconds < 5000) Thread.Sleep(100);
                 }

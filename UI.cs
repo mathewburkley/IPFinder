@@ -252,9 +252,8 @@ namespace IPFinder
         List<Device> snapshot = new List<Device>();
         double scanStart, lastSlow, lastAdapter, toastUntil;
         int lastVersion = -1;
-        volatile bool closing;   // also read by the blink background task
-        bool busyConnecting;
-        volatile bool closeAfterConnect;   // also read by the Connect background thread
+        bool closing, busyConnecting;
+        volatile bool closeRequested;   // Connect and Blink finish their network work before the window closes
         readonly System.Windows.Forms.Timer anim = new System.Windows.Forms.Timer { Interval = 33 };
 
         readonly FlatButton appearance = new FlatButton("", FlatButton.Kind.Subtle) { Chevron = true };
@@ -962,13 +961,13 @@ namespace IPFinder
                             if (!NetConfig.WaitForAddress(a.Id, mine, 10000))
                                 throw new Exception("The temporary IP didn't appear. Press Restore to check your settings.");
                         }
-                        if (closeAfterConnect) msg = "";
+                        if (closeRequested) msg = "";
                         else
                         {
                             bool up = NetConfig.Ping(ip);
                             string url = NetConfig.WebAddress(ip);
                             // Skip the browser if the user closed the app meanwhile: the settings are about to be restored.
-                            if (!closeAfterConnect) Process.Start("explorer.exe", "\"" + url + "\"");   // explorer opens the browser without admin rights
+                            if (!closeRequested) Process.Start("explorer.exe", "\"" + url + "\"");   // explorer opens the browser without admin rights
                             msg = up ? "Connected. Opening " + url + " in your browser." : ip + " isn't answering ping yet. Opening the browser anyway.";
                             if (overlapsOther) msg += " This range overlaps another adapter (like Wi-Fi) — if it won't open, pause Wi-Fi briefly.";
                         }
@@ -981,7 +980,7 @@ namespace IPFinder
                     BeginInvoke((Action)(() =>
                     {
                         busyConnecting = false;
-                        if (closeAfterConnect) { Close(); return; }
+                        if (closeRequested) { Close(); return; }
                         if (!err) connectedKey = key;
                         RefreshAdapters();
                         // Now the laptop is on the device's range, so it can ask the device what model it is.
@@ -1020,21 +1019,21 @@ namespace IPFinder
         void OnClosingForm(object sender, FormClosingEventArgs e)
         {
             if (closing) return;
-            if (busyConnecting)
+            // The Blink task restores its own backup. Even a slow restart must finish before
+            // the normal exit check can use that file. UpdateSwitch closes us when it's done.
+            if (busyConnecting || (blinking && !blinkTask.IsCompleted))
             {
-                closeAfterConnect = true;
+                closeRequested = true;
                 e.Cancel = true;
-                Hide();
+                if (blinking) StopBlink();
+                else Hide();
                 return;
             }
             closing = true;
             anim.Stop();
             Hide();
             scanner.Stop();
-            StopBlink();
             cancel?.Cancel();
-            // Never leave halfway through an adapter restart.
-            if (blinking) { try { blinkTask.Wait(40000); } catch (AggregateException ex) { Log.Write(ex.Message); } }
             // Let the address check remove its temporary routes first. A shutdown clears those anyway.
             if (e.CloseReason != CloseReason.WindowsShutDown) scanner.PauseSweep(10000);
             if (NetConfig.Pending) { var err = demo ? DemoScanner.FakeRestore() : NetConfig.Restore(); if (err != null) Log.Write("restore on exit failed: " + err); }
