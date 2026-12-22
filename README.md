@@ -19,7 +19,7 @@ end of a cable. Discovery leaves the laptop's IP address alone.
    IPs and status. A tick only chooses what to export. Connect and the details use the highlighted row.
    If you ticked a row before its MAC appeared and another device later claims that IP, **Review ticks**
    appears. Check the MAC addresses and tick the devices you want before exporting.
-4. Press **Ctrl+F** to search by IP, MAC, model or manufacturer. **Esc** in the search box clears it.
+4. Press **Ctrl+F** to search by IP, manufacturer, model or MAC. **Esc** in the search box clears it.
    If the search hides your selection, pick a visible row before connecting.
 5. **Copy IP address** puts the address on the clipboard. **Connect & open web interface** may
    temporarily put your laptop on the device's subnet. The bottom bar shows the selected adapter's

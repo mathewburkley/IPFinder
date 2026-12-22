@@ -470,7 +470,7 @@ namespace IPFinder
                 magnifier.SetBounds(Theme.S(4), Theme.S(2), Theme.S(30), searchBox.Height - Theme.S(4));
                 filter.SetBounds(magnifier.Right, (searchBox.Height - filter.Height) / 2, searchWidth - Theme.S(44), filter.Height);
                 searchHint.Bounds = filter.Bounds;
-                searchHint.Text = filter.Width > Theme.S(248) ? "Search IP, MAC, model or manufacturer" :
+                searchHint.Text = filter.Width > Theme.S(248) ? "Search IP, manufacturer, model or MAC" :
                     filter.Width >= Theme.S(100) ? "Search devices" : "Search";
                 export.SetBounds(searchBox.Right + Theme.S(8), bodyTop, exportWidth, searchBox.Height);
                 scanStatus.SetBounds(export.Right + Theme.S(6), bodyTop, right - export.Right - Theme.S(6), searchBox.Height);
@@ -874,7 +874,7 @@ namespace IPFinder
             if (filter.Text.Trim().Length > 0)
             {
                 emptyTitle.Text = "No matching devices";
-                emptyHelp.Text = "Try another IP, MAC address, model or manufacturer.";
+                emptyHelp.Text = "Try another IP, manufacturer, model or MAC address.";
             }
             else if (running)
             {
