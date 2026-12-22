@@ -3,6 +3,17 @@
 What changed in each version of IP Finder. Newest first.
 Download the latest version: https://github.com/mathewburkley/IPFinder/releases/latest
 
+## 2.12 (2026-12-21)
+
+### Fixed
+- Restore keeps a manually entered 169.254 address even when the laptop has other static addresses on the same adapter.
+- If Connect times out or Windows changes only some settings, IP Finder keeps the backup for Restore. It waits for the temporary IP to appear before opening the browser.
+- Closing during Blink port light waits for the adapter restart and Restore to finish, even if Windows takes more than 40 seconds.
+- A router answering ARP for a camera no longer replaces its known address with the camera's IP or triggers a false Duplicate IP warning.
+- A camera that announces a 169.254 address stays there when a late packet arrives from its old IP.
+- If you tick a device before its MAC appears, Export asks you to review the tick if another device turns up on that IP later.
+- Connect stays off if your laptop starts using a device's IP while IP Finder is still waiting for its MAC.
+
 ## 2.11 (2026-12-21)
 
 ### Changed

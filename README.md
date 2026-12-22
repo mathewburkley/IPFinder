@@ -16,8 +16,8 @@ end of a cable. Discovery leaves the laptop's IP address alone.
    clipboard, or saves them as a CSV file for Excel or a lined-up text file for Notepad. With nothing
    ticked, it exports every device. The list has IP, MAC, maker, model, subnet mask, gateway, other
    IPs and status. A tick only chooses what to export. Connect and the details use the highlighted row.
-   If a ticked IP later matches multiple devices, **Review ticks** appears. Check the MAC addresses
-   and tick the devices you want before exporting.
+   If you ticked a row before its MAC appeared and another device later claims that IP, **Review ticks**
+   appears. Check the MAC addresses and tick the devices you want before exporting.
 4. Press **Ctrl+F** to search by IP, MAC, model or manufacturer. **Esc** in the search box clears it.
    If the search hides your selection, pick a visible row before connecting.
 5. **Copy IP** puts the address on the clipboard. **Connect & open web page** may temporarily
@@ -55,6 +55,8 @@ restart the laptop.
   (`pktmon`): ARP announcements, DHCP requests, ONVIF, mDNS, UPnP and LLDP.
 - Sends discovery probes (ONVIF / UPnP / mDNS) and checks common factory-default
   addresses (Hikvision, Dahua, Axis, Mercury, etc.) by raw ARP.
+- A single ARP reply can identify a quiet device. If the same MAC answers for several addresses,
+  IP Finder waits for the device's own traffic to confirm which address it uses.
 - Shows **Gateway** when a device reports it. **Looking for** shows a recent address the
   device asked about, including an address it is checking before use. **Duplicate IP** lists
   the other MAC addresses using the same main IP, or says when your laptop is using it.
