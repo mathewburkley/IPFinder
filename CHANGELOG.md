@@ -3,6 +3,14 @@
 What changed in each version of IP Finder. Newest first.
 Download the latest version: https://github.com/mathewburkley/IPFinder/releases/latest
 
+## 2.16 (2026-12-21)
+
+### Changed
+- The Select All box stays empty until you tick every device shown. Export still tells you how many devices you've ticked.
+- Click Dark or Light once to switch modes. IP Finder remembers your choice the next time you open it.
+- The Port Locator tab now shows Lucide's Network icon with three connected nodes.
+- The search box and the message for no matches now list IP, manufacturer, model and MAC in the same order as the table.
+
 ## 2.15 (2026-12-21)
 
 ### Changed
