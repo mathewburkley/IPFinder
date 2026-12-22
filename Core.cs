@@ -2237,16 +2237,32 @@ namespace IPFinder
             return null;
         }
 
+        // A positive exit code is a refusal from Windows. A timeout or start error (negative)
+        // leaves the result uncertain, so keep the backup even if the adapter still looks unchanged.
+        public static bool ConfirmedUnchanged(int result, AdapterInfo before, AdapterInfo now)
+        {
+            return result > 0 && now != null && now.Index >= 0 && now.Id == before.Id &&
+                   SameSettings(SettingsLines(before), now);
+        }
+
         public static string Apply(AdapterInfo a, string ip, string mask)
         {
+            // Finding a free IP can take a while. Save the settings just before changing them.
+            a = AdapterInfo.Refresh(a.Id);
+            if (a == null || a.Index < 0) return "Can't read the adapter's settings. Check the adapter and try again.";
             string createdBackup;
             try { createdBackup = Save(a); } catch (Exception ex) { return "Couldn't save current settings: " + ex.Message; }
             int rc = Netsh("interface ipv4 set address name=" + a.Index + " source=static address=" + ip + " mask=" + mask);
             if (rc != 0)
             {
-                // Only remove a backup we just made; keep any earlier backup from a previous Connect.
-                if (createdBackup != null) { try { File.Delete(createdBackup); } catch { } RefreshPending(); }
-                return "Windows refused the address change (see log).";
+                // An earlier Connect's backup always holds the original settings.
+                if (createdBackup != null && ConfirmedUnchanged(rc, a, AdapterInfo.Refresh(a.Id)))
+                {
+                    try { File.Delete(createdBackup); } catch (Exception ex) { Log.Write(ex.Message); }
+                    RefreshPending();
+                    return "Windows refused the address change. The adapter's settings are unchanged.";
+                }
+                return "Couldn't confirm the address change. The backup was kept. Press Restore to check your settings.";
             }
             AppliedIp = ip;
             appliedId = a.Id;

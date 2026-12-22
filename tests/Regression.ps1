@@ -199,6 +199,18 @@ $auto = $net::SettingsLines((New-Adapter $true @('192.0.2.77') @('192.0.2.1')))
 Assert-Result ($net::SameSettings($auto, (New-Adapter $true @() @()))) 'DHCP counts as original while waiting for an address'
 Assert-Result (!$net::SameSettings($auto, (New-Adapter $false @('192.0.2.77') @('192.0.2.1')))) 'DHCP to static noticed'
 
+# Failed Connect can discard a new backup only after a definite refusal and a matching readback.
+$static.Id = 'test-adapter'
+$static.Index = 7
+Assert-Result ($net::ConfirmedUnchanged(1, $static, $static)) 'Unchanged adapter after a definite refusal'
+Assert-Result (!$net::ConfirmedUnchanged(-1, $static, $static)) 'Keep backup after a timeout'
+Assert-Result (!$net::ConfirmedUnchanged(-2, $static, $static)) 'Keep backup after a command error'
+Assert-Result (!$net::ConfirmedUnchanged(1, $static, $null)) 'Keep backup if the adapter disappeared'
+$partial = New-Adapter $false @('192.0.2.10') @('192.0.2.1')
+$partial.Id = $static.Id
+$partial.Index = $static.Index
+Assert-Result (!$net::ConfirmedUnchanged(1, $static, $partial)) 'Keep backup after a partial address change'
+
 # Blink needs the hardware ID behind an adapter. Look it up only: never restart anything here.
 $power = $app.GetType('IPFinder.AdapterPower')
 Assert-Result ($power::InstanceId('{00000000-0000-0000-0000-000000000000}') -eq $null) 'Unknown adapter has no hardware ID'

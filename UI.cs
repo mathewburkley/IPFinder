@@ -959,7 +959,8 @@ namespace IPFinder
                             if (e2 != null) throw new Exception(e2);
                             table.AddOwnIp(mine);
                             NetConfig.AppliedFor = ip;
-                            NetConfig.WaitForAddress(a.Id, mine, 10000);
+                            if (!NetConfig.WaitForAddress(a.Id, mine, 10000))
+                                throw new Exception("The temporary IP didn't appear. Press Restore to check your settings.");
                         }
                         if (closeAfterConnect) msg = "";
                         else
