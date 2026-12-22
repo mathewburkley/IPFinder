@@ -1606,7 +1606,7 @@ namespace IPFinder
                 var s = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
                 s.Bind(new IPEndPoint(IPAddress.Parse(ip), 0));
                 s.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastInterface, IPAddress.Parse(ip).GetAddressBytes());
-                s.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastTimeToLive, 2);
+                s.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastTimeToLive, 1);   // stay on this network: don't cross a router
                 s.EnableBroadcast = true;
                 s.ReceiveTimeout = 500;
                 sock = s; sockIp = ip;
