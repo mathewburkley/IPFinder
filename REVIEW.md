@@ -152,5 +152,18 @@ The offline tests can't change a real adapter, so check these by hand before rel
 - Give a device the same IP as the laptop's Wi-Fi. It should show **Duplicate IP** with Connect
   disabled. Turn Wi-Fi off: the warning clears within a few seconds.
 
+## 2.11 checks (bench, not over a remote session)
+
+Blink port light restarts the real adapter, so only a bench test can prove it. Write down the adapter's
+settings (`ipconfig /all`) first and compare them after each check.
+
+- On a UniFi and a Cisco switch, the right port's light goes off and on about every ten seconds. On
+  Cisco, `show interfaces status err-disabled` stays empty afterwards.
+- Press **Stop blinking**, then try closing the window with **X** during a blink. The adapter is on both times.
+- End IP Finder in Task Manager while the light is off. The adapter comes back by itself. Reopen IP Finder:
+  it says the settings were restored.
+- Hold the power button to cut the laptop off while the light is off. The adapter is on after it starts again.
+- Repeat with a static IP, a second IP and a USB Ethernet adapter.
+
 For a quick fallback, close the test build with its **X** and allow restoration to finish before
 running the [2.0 release](https://github.com/mathewburkley/IPFinder/releases/tag/v2.0).

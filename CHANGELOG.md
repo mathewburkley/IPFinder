@@ -3,6 +3,14 @@
 What changed in each version of IP Finder. Newest first.
 Download the latest version: https://github.com/mathewburkley/IPFinder/releases/latest
 
+## 2.11 (2026-12-21)
+
+### Changed
+- Blink port light now restarts your laptop's Ethernet adapter about every ten seconds for up to a minute, so the light on your switch port should go fully off and back on. The old version only sent a little traffic, which looked like normal activity. It warns you first, because anything using that adapter disconnects while it runs.
+
+### Fixed
+- Restore puts back a 169.254 address that you typed in yourself, instead of switching the adapter to DHCP.
+
 ## 2.10 (2026-12-21)
 
 ### Fixed

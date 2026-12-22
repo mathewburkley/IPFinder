@@ -42,10 +42,12 @@ for the full information, or **Copy switch info** for your notes.
   result may show that small switch instead.
 - It is not a cable tester: it doesn't test PoE, cable length or wiring faults.
 
-**Try blinking port** sends short bursts of local multicast traffic for up to
-five minutes without changing network settings. It needs a local IPv4 or IPv6
-link-local address. Watch for a repeating flash and pause. Other ports may
-flash too. Stop blinking and reconnect the camera when you're finished.
+**Blink port light** restarts your laptop's Ethernet adapter about every ten seconds for up to a
+minute. Look for the one port whose light goes fully off, then comes back. Anything using that
+adapter disconnects while it runs, so don't use it over a remote session on that adapter. Your IP
+settings stay the same. The adapter is only ever restarted, never set to disabled, and IP Finder
+checks it's back before each repeat and before closing. If it's ever missing, reopen IP Finder or
+restart the laptop.
 
 ## What it does
 
