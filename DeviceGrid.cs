@@ -28,7 +28,7 @@ namespace IPFinder
         public DeviceGrid()
         {
             DoubleBuffered = true;
-            AccessibleName = "Discover devices";
+            AccessibleName = "Device Discovery";
             ReadOnly = true;
             AllowUserToAddRows = AllowUserToDeleteRows = AllowUserToResizeRows = false;
             MultiSelect = RowHeadersVisible = EnableHeadersVisualStyles = false;

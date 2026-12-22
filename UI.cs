@@ -33,6 +33,7 @@ namespace IPFinder
         public static Color Warning => PickColor(0x905500, 0xffc480);
         public static Color Error => PickColor(0xa32319, 0xff998f);
         public static readonly Font Icon = new Font("Segoe MDL2 Assets", 10f);
+        public static readonly Font TabIcon = new Font(Icon.FontFamily, 12f);
 
         [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int val, int size);
 
@@ -189,7 +190,7 @@ namespace IPFinder
             int gap = Theme.S(22), lead = Symbol == null ? 0 : gap, tail = Chevron ? gap : 0;
             int w = Math.Min(Width - Theme.S(12), Gfx.Measure(Text, f).Width + lead + tail);
             int x = (Width - w) / 2;
-            if (Symbol != null) Gfx.TextCenter(g, Symbol, Theme.Icon, fg, new Rectangle(x, 0, lead, Height));
+            if (Symbol != null) Gfx.TextCenter(g, Symbol, tab ? Theme.TabIcon : Theme.Icon, fg, new Rectangle(x, 0, lead, Height));
             if (Chevron) Gfx.TextCenter(g, "\uE70D", Theme.Icon, fg, new Rectangle(x + w - tail, 0, tail, Height));
             Gfx.TextCenter(g, Text, f, fg, new Rectangle(x + lead, 0, Math.Max(1, w - lead - tail), Height));
             if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(g, Rectangle.Inflate(ClientRectangle, -4, -4), fg, Parent.BackColor);
@@ -261,7 +262,8 @@ namespace IPFinder
         readonly FlatButton update = new FlatButton("", FlatButton.Kind.Secondary, "\uE896") { Visible = false };
         readonly Label title = Caption(18, Theme.W.Bold), subtitle = Caption();
         readonly FlatButton adapter = new FlatButton("", FlatButton.Kind.Secondary, "\uE7F4") { Chevron = true, AccessibleName = "Wired adapter" };
-        readonly FlatButton scan = new FlatButton("Discover devices", FlatButton.Kind.Primary, "\uE72C");
+        const string DiscoverLabel = "Discover Devices";
+        readonly FlatButton scan = new FlatButton(DiscoverLabel, FlatButton.Kind.Primary, "\uE72C");
         readonly Surface searchBox = new Surface(), results = new Surface(), inspector = new Surface();
         readonly TextBox filter = new TextBox { BorderStyle = BorderStyle.None, Font = Theme.F(10), AccessibleName = "Search devices" };
         readonly Label searchHint = Caption();
@@ -440,7 +442,7 @@ namespace IPFinder
             command.SetBounds(right - commandWidth, top, commandWidth, Theme.S(38));
             int aw = Math.Min(Theme.S(compact ? 325 : 238), command.Left - pad - Theme.S(8));
             adapter.SetBounds(command.Left - Theme.S(8) - aw, top, aw, command.Height);
-            title.Text = switchMode ? "Trace switch port" : "Discover devices";
+            title.Text = switchMode ? "Switch Port Locator" : deviceTab.Text;
             subtitle.Text = switchMode ? "Identify the network switch and physical port connected to your Ethernet cable." :
                 "Discover cameras, access controllers, and other network devices.";
             title.Visible = subtitle.Visible = !compact;
@@ -863,7 +865,7 @@ namespace IPFinder
         {
             bool running = state == ScanState.Scanning || state == ScanState.Stopping;
             var elapsed = TimeSpan.FromSeconds(Math.Max(0, U.NowSec() - scanStart));
-            scan.Text = running ? "Stop" : state == ScanState.Idle ? "Discover devices" : "Scan again";
+            scan.Text = running ? "Stop" : state == ScanState.Idle ? DiscoverLabel : "Scan again";
             scan.Symbol = running ? "\uE71A" : "\uE72C";
             scan.Style = running ? FlatButton.Kind.Secondary : FlatButton.Kind.Primary;
             scan.Enabled = !busyConnecting && state != ScanState.Stopping;
@@ -901,9 +903,9 @@ namespace IPFinder
             }
             else
             {
-                emptyTitle.Text = "Device discovery";
+                emptyTitle.Text = deviceTab.Text;
                 emptyHelp.Text = "1. Connect your laptop to the device via Ethernet. Provide PoE power if required.\n\n" +
-                                 "2. Select your network adapter and click Discover devices.\n\n" +
+                                 "2. Select your network adapter and click " + DiscoverLabel + ".\n\n" +
                                  "3. If no device is detected, verify power and network connectivity.";
             }
         }

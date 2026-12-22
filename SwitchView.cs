@@ -9,15 +9,17 @@ namespace IPFinder
 {
     partial class MainForm
     {
-        readonly FlatButton deviceTab = new FlatButton("Discover devices", FlatButton.Kind.ActiveTab, "\uE721");
-        readonly FlatButton switchTab = new FlatButton("Trace switch port", FlatButton.Kind.Tab, "\uE7F4");
+        // Segoe MDL2 Assets has matching outlines for search and three connected nodes.
+        readonly FlatButton deviceTab = new FlatButton("Device Discovery", FlatButton.Kind.ActiveTab, "\uE721");
+        readonly FlatButton switchTab = new FlatButton("Port Locator", FlatButton.Kind.Tab, "\uF003");
         readonly Panel card = new Panel { Visible = false };
         readonly Surface portPanel = new Surface(), announcement = new Surface(), activity = new Surface();
         readonly Label heading = Caption(11, Theme.W.Semibold), hint = Caption(10.5f);
         readonly Label nameCaption = Caption(), portCaption = Caption(), nameLine = Caption(), portLine = Caption();
         readonly Label announcementTitle = Caption(13, Theme.W.Semibold), activityTitle = Caption(13, Theme.W.Semibold);
         readonly Label activityInfo = Caption(10), switchNote = Caption(9.5f);
-        readonly FlatButton find = new FlatButton("Find switch", FlatButton.Kind.Primary, "\uE72C") { Visible = false };
+        const string FindSwitchLabel = "Find Switch";
+        readonly FlatButton find = new FlatButton(FindSwitchLabel, FlatButton.Kind.Primary, "\uE72C") { Visible = false };
         readonly FlatButton blink = new FlatButton("Blink port light", FlatButton.Kind.Secondary, "\uE9D9");
         readonly FlatButton copy = new FlatButton("Copy switch info", FlatButton.Kind.Secondary, "\uE8C8");
         readonly FlatButton more = new FlatButton("More details", FlatButton.Kind.Secondary) { Chevron = true };
@@ -36,7 +38,7 @@ namespace IPFinder
 
         const string SwitchSteps =
             "1. Connect the Ethernet cable you want to trace to your laptop.\n\n" +
-            "2. Select your network adapter and click Find switch. Discovery may take up to two minutes.\n\n" +
+            "2. Select your network adapter and click " + FindSwitchLabel + ". Discovery may take up to two minutes.\n\n" +
             "3. If no switch is detected, use Blink port light to locate the physical switch port.";
 
         void SetupSwitch()
@@ -176,7 +178,7 @@ namespace IPFinder
                 failed ? "Couldn't listen on this adapter" :
                 neighbour ? "Neighbour found · Switch unconfirmed" :
                 found ? "●  Switch identified" :
-                searched ? "Switch unidentified" : "Switch discovery";
+                searched ? "Switch unidentified" : "Switch Discovery";
             nameCaption.Text = neighbour ? "Device name" : "Switch name";
             portCaption.Text = neighbour ? "Port" : "Connected port";
             hint.Visible = !found;
@@ -185,7 +187,7 @@ namespace IPFinder
             else if (searched && !found) hint.Text = "This may be an unmanaged switch, or switch discovery may be turned off. " +
                 "Use Blink port light to locate the physical port.";
 
-            find.Text = looking ? "Stop" : searched || failed ? "Scan again" : "Find switch";
+            find.Text = looking ? "Stop" : searched || failed ? "Scan again" : FindSwitchLabel;
             find.Enabled = looking ? !cancel.IsCancellationRequested : up && !blinking;
             find.Style = looking ? FlatButton.Kind.Secondary : FlatButton.Kind.Primary;
             find.Symbol = looking ? "\uE71A" : "\uE72C";
@@ -194,7 +196,7 @@ namespace IPFinder
             copy.Text = neighbour ? "Copy device info" : "Copy switch info";
             more.Text = expanded ? "Hide details" : "More details";
             details.Visible = found && expanded;
-            announcementTitle.Text = (neighbour ? "Device" : "Switch") + (details.Visible ? " details" : " information");
+            announcementTitle.Text = (neighbour ? "Device" : "Switch") + (details.Visible ? " Details" : " Information");
             if (details.Tag != result)
             {
                 details.Text = result?.Details() ?? "";
@@ -205,7 +207,7 @@ namespace IPFinder
             blink.Text = !blinking ? "Blink port light" : stopBlink ? "Stopping…" : "Stop blinking";
             blink.Style = blinking ? FlatButton.Kind.Primary : FlatButton.Kind.Secondary;
             activityTitle.Text = blinking ? "Blinking port light    " +
-                TimeSpan.FromSeconds(Math.Max(0, BlinkSeconds - (int)elapsed.Elapsed.TotalSeconds)).ToString(@"mm\:ss") : "Port identification";
+                TimeSpan.FromSeconds(Math.Max(0, BlinkSeconds - (int)elapsed.Elapsed.TotalSeconds)).ToString(@"mm\:ss") : "Port Identification";
             PlaceSwitchControls();
         }
 

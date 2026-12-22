@@ -121,7 +121,7 @@ namespace IPFinder
             g.Clear(Theme.Card);
             var right = TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis;
             var line = new Rectangle(0, 0, Width, Theme.S(22));
-            Gfx.Text(g, "Device details", Theme.F(10.5f, Theme.W.Semibold), Theme.Muted, line);
+            Gfx.Text(g, "Device Details", Theme.F(10.5f, Theme.W.Semibold), Theme.Muted, line);
             if (device != null)
             {
                 bool live = (DateTime.Now - device.Last).TotalSeconds < 20;

@@ -100,7 +100,9 @@ IP moves to Other IPs and its mask and gateway disappear until the camera report
 
 ## Redesign checks
 
-- In demo mode, press **Discover devices**. The first device should stay selected as seven more arrive. The two Dahua cameras at 192.168.1.108 should both show **Duplicate IP** in red.
+- In demo mode, open **Device Discovery** and press **Discover Devices**. The first device should
+  stay selected as seven more arrive. The two Dahua cameras at 192.168.1.108 should both show
+  **Duplicate IP** in red.
   Pick the device waiting for DHCP. **Copy IP address** and **Connect & open web interface** should be disabled.
 - Sort by IP, resize columns and filter by a partial MAC. Check that Connect always targets the
   highlighted device. Clear the search and check that the previous selection returns.
@@ -113,9 +115,9 @@ IP moves to Other IPs and its mask and gateway disappear until the camera report
 - Simulate Connect, stop scanning and switch tabs. Both tabs should show the temporary local IP,
   **Network settings modified** in amber and **Restore**. Click **Restore** and check that the original
   local IP returns. Also close during Connect and verify the app finishes restoring before it exits.
-- Try cancelling a switch search, then find the simulated switch. Check the switch name and port,
-  expand its details and copy the result. Start the blink timer. The app should ask you to stop
-  blinking before switching tabs.
+- In **Port Locator**, click **Find Switch** and cancel the search, then find the simulated switch.
+  Check the switch name and port, expand its details and copy the result. Start the blink timer.
+  The app should ask you to stop blinking before switching tabs.
 - On a bench, check a direct connection and a switch with several devices. Compare the adapter's
   original addresses, DHCP mode and gateways before and after Restore and a normal exit.
   Check unplugging and reconnecting the adapter and tracing a real managed switch.

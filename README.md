@@ -4,13 +4,14 @@ A free, single-file Windows tool for low-voltage and security technicians. Find 
 camera, access panel or controller connected to your laptop, or trace the switch port at the other
 end of a cable. Discovery leaves the laptop's IP address alone.
 
-## Discover devices
+## Device Discovery
 
 1. Plug into a device or switch. A directly connected PoE device needs power from an injector.
-2. Choose your wired adapter and press **Discover devices**.
+2. Choose your wired adapter and press **Discover Devices**.
    Press **Stop** to finish early. **Scan again** starts a fresh list.
-3. Pick a row to see its IP addresses, manufacturer, model, discovery methods and available default
-   login. Click a column heading to sort, drag its edge to resize, or right-click a row to copy a value.
+3. Pick a row. **Device Details** shows its IP addresses, manufacturer, model, discovery methods
+   and any available default login. Click a column heading to sort, drag its edge to resize, or
+   right-click a row to copy a value.
    Tick the box beside each device you want to export. **Space** ticks the highlighted row and the box
    in the heading ticks every row shown. **Export** beside the search box copies the ticked devices to the
    clipboard, or saves them as a CSV file for Excel or a lined-up text file for Notepad. With nothing
@@ -29,12 +30,12 @@ Resize or maximize the window to suit your screen. On narrow windows, manufactur
 appear on a second line in the same row. The **Dark** or **Light** menu at the top changes
 the appearance. The app remembers your choice in `%LocalAppData%\IPFinder\appearance.txt`.
 
-## Trace switch port
+## Switch Port Locator
 
 When it's OK to take the device offline, unplug it and plug the drop into your
-laptop. Choose **Trace switch port**, select your adapter and click **Find switch**.
+laptop. Choose **Port Locator**, select your adapter and click **Find Switch**.
 IP Finder listens for LLDP or CDP announcements for about two minutes. **Switch identified**
-shows the switch name and connected port when the switch advertises them. **Switch information**
+shows the switch name and connected port when the switch advertises them. **Switch Information**
 shows the discovery protocol and any advertised VLAN, management IP and switch MAC address.
 Use **More details** to see other information such as the advertised model, or **Copy switch info**
 for your notes.
@@ -105,7 +106,7 @@ The .exe lands in `bin\Release\net48\IPFinder.exe`.
 | `DeviceGrid.cs` | The results table, search, sorting, selection and right-click copying. |
 | `DeviceDetails.cs` | IP addresses, discovery details and default login for the selected row. |
 | `SwitchInfo.cs` | Reads a switch's LLDP / CDP announcement (name, port, VLAN, model).   |
-| `SwitchView.cs` | The Trace switch port tab, switch details and activity light controls. |
+| `SwitchView.cs` | The Port Locator tab, switch details and activity light controls. |
 | `app.ico`     | Taskbar / window icon.                                                  |
 | `oui.gz`      | Compressed MAC-prefix → manufacturer table, embedded in the .exe.       |
 
