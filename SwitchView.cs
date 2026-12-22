@@ -1,8 +1,6 @@
 using System;
 using System.Diagnostics;
 using System.Drawing;
-using System.Net;
-using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -20,24 +18,26 @@ namespace IPFinder
         readonly Label announcementTitle = Caption(13, Theme.W.Semibold), activityTitle = Caption(13, Theme.W.Semibold);
         readonly Label activityInfo = Caption(10), switchNote = Caption(9.5f);
         readonly FlatButton find = new FlatButton("Find switch", FlatButton.Kind.Primary, "\uE72C") { Visible = false };
-        readonly FlatButton blink = new FlatButton("Try blinking port", FlatButton.Kind.Secondary, "\uE9D9");
+        readonly FlatButton blink = new FlatButton("Blink port light", FlatButton.Kind.Secondary, "\uE9D9");
         readonly FlatButton copy = new FlatButton("Copy switch info", FlatButton.Kind.Secondary, "\uE8C8");
         readonly FlatButton more = new FlatButton("More details", FlatButton.Kind.Secondary) { Chevron = true };
         readonly TextBox details = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical,
             BorderStyle = BorderStyle.None, BackColor = Theme.Card, ForeColor = Theme.Ink, Font = Theme.F(10) };
 
-        bool switchMode, expanded, searched, failed, blinking;
+        bool switchMode, expanded, searched, failed;
         string cableId;
         SwitchInfo result;
         Task<SwitchInfo> search;
         CancellationTokenSource cancel;
         readonly Stopwatch elapsed = new Stopwatch();
-        UdpClient senderSocket;
+        Task<string> blinkTask;
+        volatile bool stopBlink;
+        bool blinking => blinkTask != null;
 
         const string SwitchSteps =
             "1. Unplug the device and connect the drop to your laptop.\n\n" +
             "2. Press Find switch. It listens for up to two minutes.\n\n" +
-            "3. Nothing found? Try blinking the port and watch the switch lights.";
+            "3. Nothing found? Blink the port light and watch the switch.";
 
         void SetupSwitch()
         {
@@ -66,7 +66,7 @@ namespace IPFinder
                 ShowToast("Finish or stop the scan first.", true);
                 return;
             }
-            StopBlink();
+            if (blinking) { ShowToast("Stop blinking first.", true); return; }
             switchMode = useSwitch;
             deviceTab.Style = useSwitch ? FlatButton.Kind.Tab : FlatButton.Kind.ActiveTab;
             switchTab.Style = useSwitch ? FlatButton.Kind.ActiveTab : FlatButton.Kind.Tab;
@@ -134,11 +134,19 @@ namespace IPFinder
 
         void UpdateSwitch(AdapterInfo a)
         {
+            if (blinking && blinkTask.IsCompleted)
+            {
+                string problem = blinkTask.IsFaulted ? blinkTask.Exception.GetBaseException().Message : blinkTask.Result;
+                blinkTask = null;
+                RefreshAdapters();
+                a = Current;
+                if (problem != null) { Log.Write("Blink: " + problem); ShowToast(problem, true); }
+            }
             bool up = a != null && a.Up;
-            if (!up || cableId != a.Id)
+            // The link drops on purpose while blinking, so that doesn't mean the cable was moved.
+            if (!blinking && (!up || cableId != a.Id))
             {
                 cancel?.Cancel();
-                StopBlink();
                 result = null;
                 searched = failed = expanded = false;
                 cableId = a?.Id;
@@ -186,13 +194,13 @@ namespace IPFinder
                 details.Tag = result;
                 announcement.Invalidate();
             }
-            blink.Enabled = up && !looking;
-            blink.Text = blinking ? "Stop blinking" : "Try blinking port";
+            blink.Enabled = blinking ? !stopBlink : up && !looking;
+            blink.Text = !blinking ? "Blink port light" : stopBlink ? "Stopping…" : "Stop blinking";
             blink.Style = blinking ? FlatButton.Kind.Primary : FlatButton.Kind.Secondary;
-            activityTitle.Text = blinking ? "Trying to blink port    " +
-                TimeSpan.FromSeconds(Math.Max(0, 300 - (int)elapsed.Elapsed.TotalSeconds)).ToString(@"mm\:ss") : "Port activity light";
-            activityInfo.Text = blinking ? "Watch for a repeating flash and pause. Other ports may flash too. Some switches won’t show it." :
-                "Send short bursts of traffic for up to five minutes while you watch the switch. Other ports may flash too.";
+            activityTitle.Text = blinking ? "Blinking port light    " +
+                TimeSpan.FromSeconds(Math.Max(0, BlinkSeconds - (int)elapsed.Elapsed.TotalSeconds)).ToString(@"mm\:ss") : "Port activity light";
+            activityInfo.Text = blinking ? "Look for the one port whose light goes fully off, then comes back, about every ten seconds." :
+                "Restarts your laptop’s Ethernet about every ten seconds for a minute, so its port light goes off and on.";
             PlaceSwitchControls();
         }
 
@@ -272,59 +280,61 @@ namespace IPFinder
             }
         }
 
-        // A short burst of local multicast every two seconds. Never toggle the adapter.
+        // Restarts the laptop's Ethernet adapter about every ten seconds, so the light on its switch port
+        // goes dark and comes back. Cisco switches shut a port after five drops in ten seconds, so keep it slow.
+        const int BlinkSeconds = 60;
+
         void StartBlink()
         {
             RefreshAdapters();
             var a = Current;
             if (a == null || !a.Up || search != null || cableId != a.Id) return;
+            if (NetConfig.Pending) { ShowToast("Press Restore first, so the laptop has its own network settings back.", true); return; }
+            string warning = "IP Finder will restart your laptop's Ethernet adapter about every ten seconds for up to a minute. " +
+                "The light on its switch port should go off and come back on each time.\n\n" +
+                "Anything using this adapter (" + a.Name + ") will disconnect while it runs. Your IP settings stay the same.";
+            if (SystemInformation.TerminalServerSession)
+                warning += "\n\nYou're using this laptop over Remote Desktop. You may lose this session until blinking stops.";
+            if (MessageBox.Show(this, warning, "Blink port light", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning,
+                                MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
+            stopBlink = false;
+            elapsed.Restart();
+            blinkTask = Task.Run(() => BlinkLink(a));
+        }
 
+        // Runs in the background. Returns a message for the user if something went wrong, otherwise null.
+        string BlinkLink(AdapterInfo a)
+        {
+            var timer = Stopwatch.StartNew();
+            Func<bool> done = () => stopBlink || timer.Elapsed.TotalSeconds >= BlinkSeconds;
+            if (demo) { while (!done()) Thread.Sleep(100); return null; }
+
+            var hardware = AdapterPower.InstanceId(a.Id);
+            if (hardware == null) return "Windows can't restart this adapter.";
+            NetConfig.Save(a, restarting: true);
+            string problem = null;
             try
             {
-                if (!demo && a.Ipv4 == null)
+                while (problem == null && !done())
                 {
-                    // IPv6 link-local normally works even while Windows waits for DHCP.
-                    if (a.LinkLocal == null) { ShowToast("Waiting for a local address. Try again shortly.", true); return; }
-                    senderSocket = new UdpClient(new IPEndPoint(a.LinkLocal, 0));
-                    var group = IPAddress.Parse("ff12::4242");
-                    group.ScopeId = a.LinkLocal.ScopeId;
-                    senderSocket.Client.SetSocketOption(SocketOptionLevel.IPv6, SocketOptionName.MulticastInterface, (int)group.ScopeId);
-                    senderSocket.Connect(new IPEndPoint(group, 49152));
+                    bool restarted = AdapterPower.Restart(hardware);
+                    // Never go round again until the adapter is back.
+                    if (!AdapterPower.TurnOn(a.Id)) problem = "Windows hasn't started the adapter again. Restart the laptop to bring it back.";
+                    else if (!restarted) problem = "Windows couldn't restart this adapter, so the port light can't be blinked.";
+                    else if (!AdapterPower.WaitFor(a.Id, true, 15000, () => closing) && !closing) problem = "The link didn't come back. Check the cable.";
+                    var lit = Stopwatch.StartNew();
+                    while (problem == null && !done() && lit.ElapsedMilliseconds < 5000) Thread.Sleep(100);
                 }
-                else if (!demo)
-                {
-                    var ip = IPAddress.Parse(a.Ipv4);
-                    senderSocket = new UdpClient(new IPEndPoint(ip, 0));
-                    senderSocket.Client.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastInterface, ip.GetAddressBytes());
-                    senderSocket.Client.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastTimeToLive, 1);
-                    senderSocket.Connect("239.255.42.99", 49152);
-                }
-                blinking = true;
-                elapsed.Restart();
             }
-            catch (SocketException) { BlinkError(); }
+            finally
+            {
+                // Checks the settings are the original ones, puts back any that aren't, then removes the backup.
+                var err = NetConfig.Restore();
+                if (err != null && problem == null) problem = err;
+            }
+            return problem;
         }
 
-        readonly byte[] pulseData = new byte[64];
-        void Pulse()
-        {
-            if (elapsed.Elapsed.TotalMinutes >= 5) { StopBlink(); return; }
-            if (demo || elapsed.ElapsedMilliseconds % 2000 >= 600) return;
-            try { senderSocket.Send(pulseData, pulseData.Length); }
-            catch (SocketException) { BlinkError(); }
-        }
-
-        void BlinkError()
-        {
-            StopBlink();
-            ShowToast("Couldn't send activity on this adapter.", true);
-        }
-
-        void StopBlink()
-        {
-            blinking = false;
-            senderSocket?.Close();
-            senderSocket = null;
-        }
+        void StopBlink() { stopBlink = true; }
     }
 }

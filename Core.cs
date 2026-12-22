@@ -1156,7 +1156,6 @@ namespace IPFinder
         public string Id, Name, Description, Mac;
         public int Index = -1;
         public long Speed;
-        public IPAddress LinkLocal;
         public bool Up;
         public bool Dhcp;
         public List<KeyValuePair<string, string>> Addrs = new List<KeyValuePair<string, string>>(); // ip, mask
@@ -1194,7 +1193,6 @@ namespace IPFinder
                 try { var v4 = props.GetIPv4Properties(); if (v4 != null) { a.Index = v4.Index; a.Dhcp = v4.IsDhcpEnabled; } } catch { }
                 foreach (var ua in props.UnicastAddresses)
                 {
-                    if (ua.Address.IsIPv6LinkLocal) a.LinkLocal = ua.Address;
                     if (ua.Address.AddressFamily != AddressFamily.InterNetwork) continue;
                     string mask = "255.255.0.0";
                     try { if (ua.IPv4Mask != null && ua.IPv4Mask.ToString() != "0.0.0.0") mask = ua.IPv4Mask.ToString(); } catch { }
@@ -2019,6 +2017,67 @@ namespace IPFinder
         }
     }
 
+    // ------------------------------------------------------------------ restart the adapter (Blink port light)
+    // One Windows command stops the adapter and starts it again, which drops the link for a moment. We
+    // never set the adapter to "disabled", so a crash or a power cut can't leave that setting behind.
+    static class AdapterPower
+    {
+        // Windows' own ID for the hardware behind an adapter, e.g. "PCI\VEN_8086&DEV_15BB...". Null if unknown.
+        public static string InstanceId(string adapterId)
+        {
+            try
+            {
+                using (var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(
+                    @"SYSTEM\CurrentControlSet\Control\Network\{4D36E972-E325-11CE-BFC1-08002BE10318}\" + adapterId + @"\Connection"))
+                    return key == null ? null : key.GetValue("PnpInstanceID") as string;
+            }
+            catch (Exception ex) { Log.Write("adapter hardware ID: " + ex.Message); return null; }
+        }
+
+        // Runs Windows' device tool and waits for it to finish. Unlike Proc.Run, this never stops the tool
+        // early and isn't connected to its output, so it finishes the job even if IP Finder is closed.
+        static int Pnputil(string args)
+        {
+            try
+            {
+                var exe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "pnputil.exe");
+                using (var p = Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = false, CreateNoWindow = true }))
+                {
+                    p.WaitForExit();
+                    Log.Write("> pnputil " + args + " => " + p.ExitCode);
+                    return p.ExitCode;
+                }
+            }
+            catch (Exception ex) { Log.Write("> pnputil " + args + " => " + ex.Message); return -1; }
+        }
+
+        public static bool Restart(string instanceId) { return Pnputil("/restart-device \"" + instanceId + "\"") == 0; }
+
+        // Waits until Windows lists the adapter again and, if link is true, until its cable is connected too.
+        public static bool WaitFor(string adapterId, bool link, int ms, Func<bool> stopping)
+        {
+            var timer = Stopwatch.StartNew();
+            while (true)
+            {
+                var a = AdapterInfo.Refresh(adapterId);
+                if (a != null && a.Index >= 0 && (a.Up || !link)) return true;
+                if (timer.ElapsedMilliseconds >= ms || stopping()) return false;
+                Thread.Sleep(100);
+            }
+        }
+
+        // Safety net: if the adapter is missing after a restart, tell Windows to turn it on and look for it again.
+        public static bool TurnOn(string adapterId)
+        {
+            if (WaitFor(adapterId, false, 3000, () => false)) return true;
+            var id = InstanceId(adapterId);
+            if (id == null) return false;
+            Pnputil("/enable-device \"" + id + "\"");
+            Pnputil("/scan-devices");
+            return WaitFor(adapterId, false, 10000, () => false);
+        }
+    }
+
     // ------------------------------------------------------------------ temporary laptop IP (Connect button)
     static class NetConfig
     {
@@ -2074,7 +2133,8 @@ namespace IPFinder
             return new HashSet<string>(saved).SetEquals(SettingsLines(now));
         }
 
-        public static string Save(AdapterInfo a)
+        // restarting: Blink is about to restart the adapter, so Restore should turn it on if it's missing.
+        public static string Save(AdapterInfo a, bool restarting = false)
         {
             // If this adapter already has a backup, keep it: it holds the ORIGINAL settings from the first change.
             foreach (var f in BackupFiles())
@@ -2084,6 +2144,7 @@ namespace IPFinder
             sb.AppendLine("name=" + a.Name);
             sb.AppendLine("idx=" + a.Index);
             foreach (var line in SettingsLines(a)) sb.AppendLine(line);
+            if (restarting) sb.AppendLine("restarting=1");
             Directory.CreateDirectory(Folder);
             var path = Path.Combine(Folder, "restore-" + a.Id + ".txt");
             File.WriteAllText(path, sb.ToString());
@@ -2216,6 +2277,7 @@ namespace IPFinder
                 var gw = get("gw");
                 // Look the adapter up by its ID. Don't fall back to the saved index number:
                 // Windows can give that number to a different adapter after this one is unplugged.
+                if (get("restarting") == "1") AdapterPower.TurnOn(get("id"));   // stopped halfway through a restart
                 var cur = AdapterInfo.Refresh(get("id"));
                 if (cur == null || cur.Index < 0) return "Plug in " + (get("name") ?? "the adapter") + " to restore its settings.";
                 int idx = cur.Index;

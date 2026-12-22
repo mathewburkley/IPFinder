@@ -252,9 +252,9 @@ namespace IPFinder
         List<Device> snapshot = new List<Device>();
         double scanStart, lastSlow, lastAdapter, toastUntil;
         int lastVersion = -1;
-        bool closing, busyConnecting;
+        volatile bool closing;   // also read by the blink background task
+        bool busyConnecting;
         volatile bool closeAfterConnect;   // also read by the Connect background thread
-        // Pulse uses the original 33 ms interval for its port activity bursts.
         readonly System.Windows.Forms.Timer anim = new System.Windows.Forms.Timer { Interval = 33 };
 
         readonly FlatButton appearance = new FlatButton("", FlatButton.Kind.Subtle) { Chevron = true };
@@ -554,7 +554,7 @@ namespace IPFinder
         void ShowMoreMenu()
         {
             var menu = MenuRenderer.CreateMenu();
-            var restore = new ToolStripMenuItem("Restore my network settings") { Enabled = NetConfig.Pending && !busyConnecting };
+            var restore = new ToolStripMenuItem("Restore my network settings") { Enabled = NetConfig.Pending && !busyConnecting && !blinking };
             restore.Click += (s, e) => RestoreNetwork();
             var credsItem = new ToolStripMenuItem("Default logins (view / edit list)…");
             credsItem.Click += (s, e) => Creds.OpenFile();
@@ -773,14 +773,14 @@ namespace IPFinder
         void Tick()
         {
             if (closing) return;
-            if (blinking) Pulse();
             double now = U.NowSec();
             if (state == ScanState.Stopping && !scanner.Running) { state = ScanState.Done; UpdateAll(); }
             if (state == ScanState.Scanning && now - scanStart >= 180) StopScan();
             if (toast.Visible && now > toastUntil) toast.Visible = false;
             if (now - lastSlow < 0.3) return;
             lastSlow = now;
-            if (now - lastAdapter > 2) { RefreshAdapters(); if (!demo && scanAdapterId != null) RefreshOwnAddresses(); }
+            // While blinking, the adapter disappears for a moment. Keep it selected until it's back.
+            if (now - lastAdapter > 2 && !blinking) { RefreshAdapters(); if (!demo && scanAdapterId != null) RefreshOwnAddresses(); }
             var changes = table.SnapshotIfChanged(ref lastVersion);
             if (changes != null)
             {
@@ -878,7 +878,7 @@ namespace IPFinder
         void UpdateAll()
         {
             var cur = Current;
-            bool pending = NetConfig.Pending;
+            bool pending = NetConfig.Pending && !blinking;   // blinking puts its own settings back
             string port = cur == null ? "No Ethernet adapter" : cur.Name + " · " + cur.Description;
             if (adapter.Text != port) { adapter.Text = port; tips.SetToolTip(adapter, port); }
             adapter.Enabled = adapters.Count > 0 && !busyConnecting && !blinking && search == null &&
@@ -995,7 +995,7 @@ namespace IPFinder
 
         void RestoreNetwork()
         {
-            if (busyConnecting || !NetConfig.Pending) return;
+            if (busyConnecting || blinking || !NetConfig.Pending) return;
             if (!scanner.PauseSweep(15000)) { scanner.ResumeSweep(); ShowToast("Still checking default addresses. Try again in a few seconds.", true); return; }
             string err = demo ? DemoScanner.FakeRestore() : NetConfig.Restore();
             scanner.ResumeSweep();
@@ -1032,6 +1032,8 @@ namespace IPFinder
             scanner.Stop();
             StopBlink();
             cancel?.Cancel();
+            // Never leave halfway through an adapter restart.
+            if (blinking) { try { blinkTask.Wait(40000); } catch (AggregateException ex) { Log.Write(ex.Message); } }
             // Let the address check remove its temporary routes first. A shutdown clears those anyway.
             if (e.CloseReason != CloseReason.WindowsShutDown) scanner.PauseSweep(10000);
             if (NetConfig.Pending) { var err = demo ? DemoScanner.FakeRestore() : NetConfig.Restore(); if (err != null) Log.Write("restore on exit failed: " + err); }

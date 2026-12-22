@@ -197,6 +197,13 @@ $auto = $net::SettingsLines((New-Adapter $true @('192.0.2.77') @('192.0.2.1')))
 Assert-Result ($net::SameSettings($auto, (New-Adapter $true @() @()))) 'DHCP counts as original while waiting for an address'
 Assert-Result (!$net::SameSettings($auto, (New-Adapter $false @('192.0.2.77') @('192.0.2.1')))) 'DHCP to static noticed'
 
+# Blink needs the hardware ID behind an adapter. Look it up only: never restart anything here.
+$power = $app.GetType('IPFinder.AdapterPower')
+Assert-Result ($power::InstanceId('{00000000-0000-0000-0000-000000000000}') -eq $null) 'Unknown adapter has no hardware ID'
+foreach ($wired in $app.GetType('IPFinder.AdapterInfo')::ListWired()) {
+    Assert-Result ($power::InstanceId($wired.Id) -match '^[^"]+\\[^"]+$') "Hardware ID found for $($wired.Name)"
+}
+
 # Pktmon fallback adapter matching: multi-layer NIC works, Wi-Fi-only never leaks, identical dongle picks by MAC.
 $pktmon = $app.GetType('IPFinder.Pktmon')
 $m1 = $pktmon::MatchInterfaces([string[]]@('Wi-Fi 11-22-33-44-55-66', 'Realtek USB GbE 00-E0-4C-68-01-02', 'Realtek USB GbE 00:E0:4C:68:01:02'), $adapter)
