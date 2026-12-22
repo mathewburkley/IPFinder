@@ -3,6 +3,20 @@
 What changed in each version of IP Finder. Newest first.
 Download the latest version: https://github.com/mathewburkley/IPFinder/releases/latest
 
+## 2.10 (2026-12-21)
+
+### Fixed
+- IP Finder only accepts plain IP addresses from devices. Before, a rogue device could add extra text to its IP, and Connect would pass that text to Windows.
+- A router that answers for other devices' addresses no longer collects fake IPs during a scan.
+- A device using the same IP as your laptop (often its Wi-Fi) now appears as Duplicate IP instead of being hidden. Connect stays off until you clear the conflict.
+- A device's main IP no longer changes by itself after the scan stops.
+- Default logins match whole words, so an Actiontec router no longer shows the ACTi login and Shenzhen Mercury no longer shows the Mercury Security login. If you added your own keywords, check that they are whole words or numbers.
+- Connect and Restore wait up to a few seconds for the default address check to pause, so its cleanup can't cut the laptop off from the device.
+- Restore no longer gets stuck on Restore needed when the adapter is already back on DHCP.
+- Closing IP Finder or shutting down Windows restores your network settings before anything else.
+- Trace switch port reports a capture problem when it can't hear your adapter, instead of saying Switch unidentified.
+- Discovery probes stay on the local network, so cameras behind a router don't show up on the router's row.
+
 ## 2.9 (2026-12-20)
 
 ### Fixed

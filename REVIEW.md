@@ -140,5 +140,17 @@ IP moves to Other IPs and its mask and gateway disappear until the camera report
   line up and empty values show "-".
 - **Scan again** clears every tick.
 
+## 2.10 checks (bench)
+
+The offline tests can't change a real adapter, so check these by hand before relying on Connect.
+
+- Put a device on 192.168.1.x. Scan, then Connect within the first ten seconds. The page should still
+  load a minute later. The log should show "sweep paused" before the address change, then "sweep done".
+- Connect, then set the adapter back to DHCP in Windows. Restore should succeed and its button disappear.
+- Connect, then shut down Windows with IP Finder open. After the restart, the adapter should have its
+  original settings before IP Finder is opened again.
+- Give a device the same IP as the laptop's Wi-Fi. It should show **Duplicate IP** with Connect
+  disabled. Turn Wi-Fi off: the warning clears within a few seconds.
+
 For a quick fallback, close the test build with its **X** and allow restoration to finish before
 running the [2.0 release](https://github.com/mathewburkley/IPFinder/releases/tag/v2.0).

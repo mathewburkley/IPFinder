@@ -55,7 +55,7 @@ flash too. Stop blinking and reconnect the camera when you're finished.
   addresses (Hikvision, Dahua, Axis, Mercury, etc.) by raw ARP.
 - Shows **Gateway** when a device reports it. **Looking for** shows a recent address the
   device asked about, including an address it is checking before use. **Duplicate IP** lists
-  the other MAC addresses using the same main IP.
+  the other MAC addresses using the same main IP, or says when your laptop is using it.
 - Follows a camera to a new IP when it announces the change or after the old IP has been
   quiet for ten seconds and the camera has sent traffic from the new IP.
 - **Default login** panel shows the common default username/password for the detected
