@@ -2199,7 +2199,9 @@ namespace IPFinder
 
                 if (get("dhcp") == "1" || addrs.Count == 0)
                 {
-                    if (Netsh("interface ipv4 set address name=" + idx + " source=dhcp") != 0)
+                    // Already on DHCP (someone changed it in Windows)? Then there's nothing to undo, and
+                    // netsh can report an error for it, which would keep "Restore needed" on forever.
+                    if (!cur.Dhcp && Netsh("interface ipv4 set address name=" + idx + " source=dhcp") != 0)
                         return "Windows refused to switch the adapter back to DHCP (see log).";
                 }
                 else
