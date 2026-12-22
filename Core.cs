@@ -66,6 +66,9 @@ namespace IPFinder
             if (string.IsNullOrEmpty(ip)) return false;
             uint v;
             try { v = IpToUint(ip); } catch { return false; }
+            // This text comes from devices on the network, and Connect puts it in a command line.
+            // Turn the number back into text: if it differs, there was something extra in there.
+            if (UintToIp(v) != ip) return false;
             if (v == 0 || v == 0xFFFFFFFF) return false;
             uint a = v >> 24;
             if (a == 127 || a == 0 || a >= 224) return false;

@@ -129,6 +129,13 @@ $analyzer::Frame($sadpFrame, $switch, $null)
 $rtr = $switch.Snapshot()[0]
 Assert-Result ($rtr.PrimaryIp -eq '192.0.2.1' -and !$rtr.Mask -and !$rtr.Gateway) 'Forwarded vendor multicast ignored on router'
 
+# A device can send any text as its IP. Only plain addresses are accepted, because Connect puts them in a command.
+$valid = $app.GetType('IPFinder.U')
+Assert-Result ($valid::IsUsableHostIp('192.168.1.64')) 'Plain IP accepted'
+foreach ($bad in '192.168.1.64.evil.example', '192.168.1.64." "\\server\share', '300.1.1.1', ' 192.168.1.64', '192.168.1') {
+    Assert-Result (!$valid::IsUsableHostIp($bad)) "Rejected as an IP: $bad"
+}
+
 # Connect reuses an existing link-local address when talking to a link-local device.
 $adapter = [Activator]::CreateInstance($app.GetType('IPFinder.AdapterInfo'))
 $adapter.Mac = '00:E0:4C:68:01:02'
