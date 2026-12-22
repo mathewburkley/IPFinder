@@ -326,28 +326,23 @@ namespace IPFinder
             e.Handled = true;
         }
 
-        // Draws a tick box in our own colours. The heading's box shows a dash when only some rows are ticked.
+        // The heading gets a tick only when every row shown is ticked.
         void PaintTick(DataGridViewCellPaintingEventArgs e)
         {
             var g = e.Graphics;
             e.PaintBackground(e.ClipBounds, e.RowIndex >= 0);
-            bool on, some = false;
-            if (e.RowIndex < 0)
-            {
-                var shown = ShownKeys();
-                on = shown.Count > 0 && shown.All(ticked.ContainsKey);
-                some = !on && shown.Any(ticked.ContainsKey);
-            }
-            else on = ticked.ContainsKey(((Device)Rows[e.RowIndex].Tag).Key);
+            bool on = e.RowIndex < 0
+                ? Rows.Count > 0 && ShownKeys().All(ticked.ContainsKey)
+                : ticked.ContainsKey(((Device)Rows[e.RowIndex].Tag).Key);
 
             int size = Theme.S(16);
             var box = new Rectangle(e.CellBounds.Left + (e.CellBounds.Width - size) / 2,
                                     e.CellBounds.Top + (e.CellBounds.Height - size) / 2, size, size);
             Gfx.Hq(g);
-            if (on || some)
+            if (on)
             {
                 Gfx.FillRound(g, Theme.Primary, box, Theme.S(3));
-                Gfx.TextCenter(g, on ? "\uE73E" : "\uE738", Theme.Icon, Theme.OnPrimary, box);   // check mark / dash
+                Gfx.TextCenter(g, "\uE73E", Theme.Icon, Theme.OnPrimary, box);
             }
             else Gfx.StrokeRound(g, Theme.Muted, box, Theme.S(3), 1.5f * Theme.Scale);
 

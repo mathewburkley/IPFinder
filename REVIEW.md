@@ -135,9 +135,10 @@ IP moves to Other IPs and its mask and gateway disappear until the camera report
 
 ## 2.7 checks (export)
 
-- In demo mode, tick two rows. **Export** reads "Export 2 devices" and the heading box shows a dash.
+- In demo mode, tick two of the eight rows. **Export** reads "Export 2 devices" and the heading box stays empty.
   Sort by IP: the ticks stay on the same devices. Press **Space** on a row to tick or untick it.
-- Click the heading box to tick every row shown. Click again to clear them and check that **Export** returns beside Search.
+- Click the heading box. It and every row shown should be ticked. Click again to clear them and check that **Export** returns beside Search.
+- Tick one device and filter down to just that row. The heading should be ticked. Clear the filter and the heading should be empty again.
 - Search so a ticked device is hidden, then export: the hidden ticked device is still in the list.
 - **Export → Copy to clipboard**, paste into Excel: one row per ticked device, in IP order.
 - **Save as CSV file** and open it in Excel. **Save as text file** and open it in Notepad: the columns
