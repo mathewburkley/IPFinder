@@ -256,7 +256,7 @@ namespace IPFinder
         volatile bool closeRequested;   // Connect and Blink finish their network work before the window closes
         readonly System.Windows.Forms.Timer anim = new System.Windows.Forms.Timer { Interval = 33 };
 
-        readonly FlatButton appearance = new FlatButton("", FlatButton.Kind.Subtle) { Chevron = true };
+        readonly FlatButton appearance = new FlatButton("", FlatButton.Kind.Subtle);
         readonly FlatButton moreBtn = new FlatButton("•••", FlatButton.Kind.Subtle) { AccessibleName = "More options" };
         readonly FlatButton update = new FlatButton("", FlatButton.Kind.Secondary, "\uE896") { Visible = false };
         readonly Label title = Caption(18, Theme.W.Bold), subtitle = Caption();
@@ -268,7 +268,7 @@ namespace IPFinder
         readonly Label magnifier = new Label { Font = Theme.Icon, Text = "\uE721", TextAlign = ContentAlignment.MiddleCenter };
         readonly Label scanStatus = Caption(), count = Caption(), emptyTitle = Caption(13, Theme.W.Semibold), emptyHelp = Caption(10);
         readonly DeviceGrid grid = new DeviceGrid();
-        readonly FlatButton export = new FlatButton("Export", FlatButton.Kind.Secondary) { Chevron = true };
+        readonly FlatButton export = new FlatButton("Export", FlatButton.Kind.Secondary);
         readonly Panel detailsHost = new Panel { AutoScroll = true };
         readonly DeviceDetails info = new DeviceDetails();
         const string ConnectLabel = "Connect & open web interface";
@@ -420,7 +420,7 @@ namespace IPFinder
             deviceTab.SetBounds(pad, 0, Theme.S(154), nav);
             switchTab.SetBounds(deviceTab.Right + gap, 0, Theme.S(148), nav);
             moreBtn.SetBounds(w - pad - Theme.S(40), Theme.S(4), Theme.S(40), nav - Theme.S(8));
-            appearance.SetBounds(moreBtn.Left - Theme.S(108), moreBtn.Top, Theme.S(104), moreBtn.Height);
+            appearance.SetBounds(moreBtn.Left - Theme.S(88), moreBtn.Top, Theme.S(84), moreBtn.Height);
             int updateWidth = Gfx.Measure(update.Text, Theme.F(update.FontPt, Theme.W.Semibold)).Width + Theme.S(48);
             update.SetBounds(appearance.Left - Theme.S(8) - updateWidth, moreBtn.Top, updateWidth, moreBtn.Height);
 
@@ -457,7 +457,7 @@ namespace IPFinder
             else
             {
                 int leftWidth = right - pad;
-                int exportWidth = Math.Max(Theme.S(100), Gfx.Measure(export.Text, Theme.F(export.FontPt, Theme.W.Semibold)).Width + Theme.S(42));
+                int exportWidth = Math.Max(Theme.S(80), Gfx.Measure(export.Text, Theme.F(export.FontPt, Theme.W.Semibold)).Width + Theme.S(24));
                 int searchWidth = Math.Min(Theme.S(312), leftWidth - exportWidth - Theme.S(128));
                 searchBox.SetBounds(pad, bodyTop, searchWidth, Theme.S(36));
                 magnifier.SetBounds(Theme.S(4), Theme.S(2), Theme.S(30), searchBox.Height - Theme.S(4));
