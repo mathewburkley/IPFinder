@@ -1399,8 +1399,11 @@ namespace IPFinder
             return byMac.Count > 0 ? byMac : byDesc;
         }
 
+        // False if a capture of every adapter never named ours, so its packets couldn't be picked out.
+        public bool AdapterSeen { get; private set; }
+
         // Captures for ms milliseconds, returns frames (null on failure).
-        public List<byte[]> Cycle(int ms, Func<bool> stopping, bool requireAdapter = false)
+        public List<byte[]> Cycle(int ms, Func<bool> stopping)
         {
             string o;
             fileFlip ^= 1;
@@ -1433,9 +1436,9 @@ namespace IPFinder
             List<string> names;
             var frames = PcapReader.Read(pcap, out names);
             try { File.Delete(pcap); File.Delete(etl); } catch { }
-            if (!filterByName) return frames.Select(f => f.Data).ToList();
-            if (requireAdapter && string.IsNullOrEmpty(ad.Mac)) return null;
+            if (!filterByName) { AdapterSeen = true; return frames.Select(f => f.Data).ToList(); }
             var wantIfs = MatchInterfaces(names, ad);
+            if (wantIfs.Count > 0) AdapterSeen = true;
             // Never mix traffic from other adapters (such as Wi-Fi) when our adapter wasn't matched.
             return frames.Where(f => wantIfs.Contains(f.If)).Select(f => f.Data).ToList();
         }

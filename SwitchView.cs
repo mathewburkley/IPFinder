@@ -114,7 +114,7 @@ namespace IPFinder
                 // (Cisco CDP is sent about once a minute, LLDP about every 30 seconds.)
                 while (!token.IsCancellationRequested && timer.Elapsed.TotalSeconds < 120)
                 {
-                    var frames = pm.Cycle(20000, () => token.IsCancellationRequested, true);
+                    var frames = pm.Cycle(20000, () => token.IsCancellationRequested);
                     if (token.IsCancellationRequested) return null;
                     if (frames == null) throw new InvalidOperationException("Cannot capture on selected adapter");
                     foreach (var frame in frames)
@@ -125,6 +125,8 @@ namespace IPFinder
                         neighbour = info;
                     }
                 }
+                // Don't blame the switch if we never heard our own adapter.
+                if (neighbour == null && !pm.AdapterSeen) throw new InvalidOperationException("Selected adapter not found in the capture");
                 return neighbour;
             }
             finally { pm.Cleanup(); }
