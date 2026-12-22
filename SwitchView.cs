@@ -291,7 +291,8 @@ namespace IPFinder
             for (int pt = port ? 26 : 24; pt >= 10; pt--)
             {
                 var font = Theme.F(pt, Theme.W.Bold, monospace: port);
-                if (pt == 10 || (font.Height <= line.Height && Gfx.Measure(value, font).Width <= line.Width - Theme.S(12)))
+                var size = Gfx.Measure(value, font);
+                if (pt == 10 || (size.Height + Theme.S(4) <= line.Height && size.Width <= line.Width - Theme.S(12)))
                 {
                     line.Font = font;
                     break;
