@@ -57,6 +57,19 @@ $proxy.Observe($second, '198.51.100.7', 'arpscan')
 $proxyFirst = New-TestTable
 1..30 | ForEach-Object { $proxyFirst.Observe($router, "198.51.100.$_", 'arpreply') }
 $proxyFirst.Observe($router, '192.0.2.1', 'ip')
+# A router can answer for just one camera, either before or after its own traffic.
+$singleProxy = New-TestTable
+$singleProxy.Observe($router, '192.0.2.1', 'arp')
+$singleProxy.Observe($router, '198.51.100.64', 'arpreply')
+$singleProxy.Observe($first, '198.51.100.64', 'announce')
+$earlyProxy = New-TestTable
+$earlyProxy.Observe($router, '198.51.100.64', 'arpscan')
+$earlyProxy.Observe($router, '192.0.2.1', 'ip')
+$twoReplies = New-TestTable
+$twoReplies.Observe($router, '198.51.100.64', 'arpscan')
+$twoReplies.Observe($router, '198.51.100.65', 'arpreply')
+Assert-Result (!$twoReplies.Snapshot()[0].PrimaryIp -and !$twoReplies.AllKnownIps().Count) 'Two conflicting ARP replies alone prove neither address'
+$twoReplies.Observe($router, '192.0.2.1', 'announce')
 # The scan stops just after a packet from a camera's second address.
 $stopped = New-TestTable
 $stopped.Observe($first, '192.0.2.10', 'arp')
@@ -76,10 +89,11 @@ $device = $switch.Snapshot()[0]
 Assert-Result ($device.PrimaryIp -eq '192.0.2.1' -and !$device.OtherIps.Count) 'Quiet router keeps its address'
 
 Assert-Result ($stopped.Snapshot()[0].PrimaryIp -eq '192.0.2.10') 'Main IP stays put after the scan stops'
-foreach ($t in $proxy, $proxyFirst) {
+foreach ($t in $proxy, $proxyFirst, $singleProxy, $earlyProxy, $twoReplies) {
     $device = $t.Snapshot() | Where-Object { $_.Mac -eq $router }
     Assert-Result ($device.PrimaryIp -eq '192.0.2.1' -and !$device.OtherIps.Count) 'Proxy ARP answers do not become router addresses'
 }
+Assert-Result (!$singleProxy.Snapshot()[1].SameIpAs.Count) 'One proxy ARP reply does not create a duplicate camera IP'
 $device = $proxy.Snapshot() | Where-Object { $_.Mac -eq $second }
 Assert-Result ($device.PrimaryIp -eq '198.51.100.7') 'A device that answers for one address is still found'
 

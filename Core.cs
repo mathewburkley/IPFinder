@@ -393,6 +393,7 @@ namespace IPFinder
         double primaryHeard, pendingHeard;   // monotonic seconds (Stopwatch) so clock jumps don't stall tracking
         string pendingIp, previousIp;
         const int QuietSeconds = 10;
+        bool replyOnly, answersForOthers;
 
         void SetPrimary(string ip, bool sent, double heard)
         {
@@ -401,6 +402,7 @@ namespace IPFinder
             previousIp = PrimaryIp;
             PrimaryIp = ip;
             primarySent = sent;
+            replyOnly = false;
             primaryHeard = heard;
             pendingIp = null;
         }
@@ -414,50 +416,44 @@ namespace IPFinder
             return true;
         }
 
-        // Some routers answer ARP for addresses that belong to other devices ("proxy ARP"). One answer
-        // proves little, so remember which addresses we only know from answers. A device that answers
-        // for more than a few is a router doing this, and its answers are ignored from then on.
-        const int MaxAnswers = 4;
-        readonly HashSet<string> answeredOnly = new HashSet<string>();
-        bool answersForOthers;
-
-        void IgnoreAnswers()
-        {
-            answersForOthers = true;
-            foreach (var ip in answeredOnly) IpSeen.Remove(ip);
-            if (pendingIp != null && answeredOnly.Contains(pendingIp)) pendingIp = null;
-            if (PrimaryIp != null && answeredOnly.Contains(PrimaryIp))
-            {
-                // Go back to the newest address it really used. With none, wait for its own traffic.
-                var real = IpSeen.OrderByDescending(k => k.Value).Select(k => k.Key).FirstOrDefault();
-                SetPrimary(real, real != null, U.NowSec());
-            }
-            answeredOnly.Clear();
-        }
-
         // Returns false when the address was ignored.
         public bool RecordIp(string ip, string method)
         {
             bool answer = method == "arpreply" || method == "arpscan";
-            if (!answer) answeredOnly.Remove(ip);
-            else if (!IpSeen.ContainsKey(ip))
-            {
-                if (answersForOthers) return false;
-                answeredOnly.Add(ip);
-                if (answeredOnly.Count > MaxAnswers) { IgnoreAnswers(); return false; }
-            }
-
-            var now = DateTime.Now;
-            double mono = U.NowSec();
             // The device said "this is my address": an ARP announcement, a DHCP request or its maker's discovery reply.
             bool announced = method == "announce" || method == "dhcp" || method == "discovery";
             bool sent = announced || answer || method == "arp" || method == "ip";
+            double mono = U.NowSec();
 
+            // A quiet camera may only answer ARP. A router may answer on someone else's behalf.
+            // Keep a lone answer until we see the sender's own traffic. Two different answers
+            // from the same MAC leave us unsure which address, if either, belongs to it.
+            if (replyOnly && ip != PrimaryIp && sent)
+            {
+                IpSeen.Remove(PrimaryIp);
+                if (answer)
+                {
+                    answersForOthers = true;
+                    SetPrimary(null, false, 0);
+                    return false;
+                }
+                // Remember the old address so a delayed packet can't undo this change.
+                SetPrimary(ip, true, mono);
+            }
+            // An answer alone must never add an alias or start the ten-second IP change timer.
+            if (answer && (answersForOthers || (PrimaryIp != null && ip != PrimaryIp))) return false;
+
+            var now = DateTime.Now;
             if (ip == PrimaryIp)
             {
+                if (!answer && sent) replyOnly = false;
                 if (sent) { primarySent = true; primaryHeard = mono; pendingIp = null; }
             }
-            else if (PrimaryIp == null) SetPrimary(ip, sent, mono);
+            else if (PrimaryIp == null)
+            {
+                SetPrimary(ip, sent, mono);
+                replyOnly = answer;
+            }
             else if (U.IsLinkLocal(ip) != U.IsLinkLocal(PrimaryIp))
             {
                 // Prefer a normal IP over link-local, unless the device explicitly announced a fallback to link-local.
@@ -499,6 +495,7 @@ namespace IPFinder
             return new Device
             {
                 Key = Key, Mac = Mac, Vendor = Vendor, PrimaryIp = PrimaryIp,
+                replyOnly = replyOnly, answersForOthers = answersForOthers,
                 primarySent = primarySent, primaryHeard = primaryHeard, pendingHeard = pendingHeard, previousIp = previousIp, pendingIp = pendingIp,
                 IpSeen = new Dictionary<string, DateTime>(IpSeen),
                 Looking = new Dictionary<string, DateTime>(Looking),
