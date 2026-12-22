@@ -13,14 +13,16 @@ namespace IPFinder
         public string Details()
         {
             return string.Join(Environment.NewLine, new[] {
-                "Name: " + (Name ?? "Not advertised"), "Port: " + (Port ?? "Not advertised"),
+                (IsBridge ? "Switch name: " : "Device name: ") + (Name ?? "Not advertised"),
+                (IsBridge ? "Connected port: " : "Port: ") + (Port ?? "Not advertised"),
                 PortLabel == null ? null : "Port description: " + PortLabel,
-                "MAC vendor: " + Vendors.Lookup(Mac ?? Source),
-                Mac == null ? "Frame source MAC: " + Source : "Chassis MAC: " + Mac,
+                "Discovery protocol: " + Protocol,
+                Vlan == null ? null : "Advertised VLAN: " + Vlan,
+                Ip == null ? null : "Management IP address: " + Ip,
+                Mac == null ? null : (IsBridge ? "Switch MAC address: " : "Device MAC address: ") + Mac,
+                Mac == null && Source != null ? "Frame source MAC: " + Source : null,
                 Model == null ? null : "Model: " + Model,
-                Ip == null ? null : "Management IP: " + Ip,
-                Vlan == null ? null : "Port VLAN: " + Vlan,
-                Description, "Detected using " + Protocol,
+                Description,
                 "Another switch may sit between you and this port."
             }.Where(x => x != null));
         }

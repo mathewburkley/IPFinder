@@ -13,8 +13,8 @@ namespace IPFinder
         readonly FlatButton switchTab = new FlatButton("Trace switch port", FlatButton.Kind.Tab, "\uE7F4");
         readonly Panel card = new Panel { Visible = false };
         readonly Surface portPanel = new Surface(), announcement = new Surface(), activity = new Surface();
-        readonly Label heading = Caption(11, Theme.W.Semibold), nameLine = Caption(17, Theme.W.Bold);
-        readonly Label portLine = Caption(), hint = Caption(10.5f);
+        readonly Label heading = Caption(11, Theme.W.Semibold), hint = Caption(10.5f);
+        readonly Label nameCaption = Caption(), portCaption = Caption(), nameLine = Caption(), portLine = Caption();
         readonly Label announcementTitle = Caption(13, Theme.W.Semibold), activityTitle = Caption(13, Theme.W.Semibold);
         readonly Label activityInfo = Caption(10), switchNote = Caption(9.5f);
         readonly FlatButton find = new FlatButton("Find switch", FlatButton.Kind.Primary, "\uE72C") { Visible = false };
@@ -43,7 +43,7 @@ namespace IPFinder
         {
             Controls.AddRange(new Control[] { deviceTab, switchTab, card, find });
             card.Controls.AddRange(new Control[] { portPanel, announcement, activity, switchNote });
-            portPanel.Controls.AddRange(new Control[] { heading, portLine, nameLine, hint, more, copy });
+            portPanel.Controls.AddRange(new Control[] { heading, hint, nameCaption, nameLine, portCaption, portLine, more, copy });
             announcement.Controls.AddRange(new Control[] { announcementTitle, details });
             activity.Controls.AddRange(new Control[] { activityTitle, activityInfo, blink });
             activityInfo.Text = "Identify the physical switch port by cycling your laptop's Ethernet connection for up to one minute. " +
@@ -57,7 +57,7 @@ namespace IPFinder
             find.Click += (s,e) => FindSwitch();
             more.Click += (s,e) => { expanded = !expanded; UpdateAll(); };
             blink.Click += (s,e) => { if (blinking) StopBlink(); else StartBlink(); UpdateAll(); };
-            copy.Click += (s,e) => CopyText(result?.Details(), "Switch info");
+            copy.Click += (s,e) => CopyText(result?.Details(), result?.IsBridge == false ? "Device info" : "Switch info");
         }
 
         void SelectMode(bool useSwitch)
@@ -167,32 +167,34 @@ namespace IPFinder
                 search = null;
             }
 
-            bool looking = search != null, found = result != null;
+            bool looking = search != null, found = result != null, neighbour = found && !result.IsBridge;
             bool disconnected = !up && !blinking;
             heading.ForeColor = disconnected || failed ? Theme.Error : found && result.IsBridge ? Theme.Live :
                   searched ? Theme.Warning : Theme.Ink;
             heading.Text = disconnected ? "No Ethernet connection" :
                 looking ? (cancel.IsCancellationRequested ? "Stopping…" : "Listening for a switch…") :
                 failed ? "Couldn't listen on this adapter" :
-                found ? (result.IsBridge ? "●  Switch found via " : "Network neighbour found via ") + result.Protocol :
+                neighbour ? "Neighbour found · Switch unconfirmed" :
+                found ? "●  Switch identified" :
                 searched ? "Switch unidentified" : "Switch discovery";
-            nameLine.Text = found ? result.Name ?? result.Mac ?? result.Source : "";
-            portLine.Text = found ? result.Port ?? "Port unknown" : "";
+            nameCaption.Text = neighbour ? "Device name" : "Switch name";
+            portCaption.Text = neighbour ? "Port" : "Connected port";
+            hint.Visible = !found;
             if (looking) hint.Text = "This can take about two minutes. Keep the cable connected.";
             else if (failed) hint.Text = "Check the selected Ethernet adapter and administrator access, then try again.";
-            else if (found) hint.Text = result.IsBridge ? result.Model ?? result.Description ?? Vendors.Lookup(result.Mac ?? result.Source)
-                : "This device did not confirm it is a switch.";
-            else if (searched) hint.Text = "This may be an unmanaged switch, or switch discovery may be turned off. " +
+            else if (searched && !found) hint.Text = "This may be an unmanaged switch, or switch discovery may be turned off. " +
                 "Use Blink port light to locate the physical port.";
 
             find.Text = looking ? "Stop" : searched || failed ? "Scan again" : "Find switch";
             find.Enabled = looking ? !cancel.IsCancellationRequested : up && !blinking;
             find.Style = looking ? FlatButton.Kind.Secondary : FlatButton.Kind.Primary;
             find.Symbol = looking ? "\uE71A" : "\uE72C";
-            nameLine.Visible = portLine.Visible = more.Visible = copy.Visible = found;
+            nameCaption.Visible = portCaption.Visible = nameLine.Visible = portLine.Visible = found;
+            more.Visible = copy.Visible = found;
+            copy.Text = neighbour ? "Copy device info" : "Copy switch info";
             more.Text = expanded ? "Hide details" : "More details";
             details.Visible = found && expanded;
-            announcementTitle.Text = details.Visible ? "Switch details" : "Switch information";
+            announcementTitle.Text = (neighbour ? "Device" : "Switch") + (details.Visible ? " details" : " information");
             if (details.Tag != result)
             {
                 details.Text = result?.Details() ?? "";
@@ -211,9 +213,9 @@ namespace IPFinder
         {
             card.BackColor = Theme.Bg;
             portPanel.BackColor = announcement.BackColor = activity.BackColor = details.BackColor = Theme.Card;
-            nameLine.ForeColor = announcementTitle.ForeColor = activityTitle.ForeColor = details.ForeColor = Theme.Ink;
+            announcementTitle.ForeColor = activityTitle.ForeColor = details.ForeColor = Theme.Ink;
+            nameCaption.ForeColor = portCaption.ForeColor = Theme.Muted;
             hint.ForeColor = switchNote.ForeColor = activityInfo.ForeColor = Theme.Muted;
-            portLine.ForeColor = Theme.Accent;
         }
 
         void PlaceSwitchControls()
@@ -253,29 +255,56 @@ namespace IPFinder
             else
             {
                 int room = copy.Top - heading.Bottom;
-                int bigH = Math.Min(Theme.S(89), room * 47 / 100);
-                int nameH = Math.Min(Theme.S(43), room * 28 / 100);
-                int extra = Math.Max(0, room - bigH - nameH - Theme.S(43));
-                portLine.SetBounds(x, heading.Bottom + extra / 3, inner, bigH);
-                nameLine.SetBounds(x, portLine.Bottom, inner, nameH);
-                hint.SetBounds(x, nameLine.Bottom, inner, Math.Min(Theme.S(43), copy.Top - nameLine.Bottom));
-                // Long interface names need smaller type. The full text is also in More details.
-                float pt = compact ? 22 : 36;
-                while (pt > 11 && (Gfx.Measure(portLine.Text, Theme.F(pt, monospace: true)).Width > inner - Theme.S(10) ||
-                                    Theme.F(pt, monospace: true).Height > bigH)) pt -= 2;
-                portLine.Font = Theme.F(pt, monospace: true);
-                nameLine.Font = Theme.F(compact ? 12 : 17, Theme.W.Bold);
+                // In short windows, put the label beside each value instead of above it.
+                if (room < Theme.S(130))
+                {
+                    int labelW = Theme.S(116), h = room / 2;
+                    nameCaption.SetBounds(x, heading.Bottom, labelW, h);
+                    nameLine.SetBounds(x + labelW, nameCaption.Top, inner - labelW, h);
+                    portCaption.SetBounds(x, nameLine.Bottom, labelW, h);
+                    portLine.SetBounds(x + labelW, portCaption.Top, inner - labelW, h);
+                }
+                else
+                {
+                    int captionH = Theme.S(22), space = Theme.S(10);
+                    int h = Math.Min(Theme.S(74), (room - space) / 2);
+                    int y = heading.Bottom + (room - 2*h - space) / 2;
+                    nameCaption.SetBounds(x, y, inner, captionH);
+                    nameLine.SetBounds(x, nameCaption.Bottom, inner, h - captionH);
+                    portCaption.SetBounds(x, nameLine.Bottom + space, inner, captionH);
+                    portLine.SetBounds(x, portCaption.Bottom, inner, h - captionH);
+                }
+                ShowSwitchValue(nameLine, result.Name, false);
+                ShowSwitchValue(portLine, result.Port, true);
             }
             announcementTitle.SetBounds(x, x, announcement.Width - 2*x, labelH);
             int top = announcementTitle.Bottom + Theme.S(4);
             details.SetBounds(x, top, announcementTitle.Width, announcement.Height - top - x);
         }
 
+        // Long interface names need smaller type. The full text is also in More details.
+        static void ShowSwitchValue(Label line, string value, bool port)
+        {
+            line.Text = value ?? "Not advertised";
+            line.ForeColor = value == null ? Theme.Muted : port ? Theme.Accent : Theme.Ink;
+            if (value == null) { line.Font = Theme.F(10.5f); return; }
+            for (int pt = port ? 26 : 24; pt >= 10; pt--)
+            {
+                var font = Theme.F(pt, Theme.W.Bold, monospace: port);
+                if (pt == 10 || (font.Height <= line.Height && Gfx.Measure(value, font).Width <= line.Width - Theme.S(12)))
+                {
+                    line.Font = font;
+                    break;
+                }
+            }
+        }
+
         void DrawAnnouncement(Graphics g)
         {
             if (details.Visible) return;
-            string[] labels = { "Protocol", "Advertised VLAN", "Management IP", result?.Mac == null && result?.Source != null ? "Source MAC" : "Chassis MAC" };
-            string[] values = { result?.Protocol, result?.Vlan, result?.Ip, result?.Mac ?? result?.Source };
+            string[] labels = { "Discovery protocol", "Advertised VLAN", "Management IP address",
+                result?.IsBridge == false ? "Device MAC address" : "Switch MAC address" };
+            string[] values = { result?.Protocol, result?.Vlan, result?.Ip, result?.Mac };
             int x = details.Left, w = details.Width;
             int h = Math.Min(Theme.S(54), details.Height / labels.Length);
             using (var pen = new Pen(Theme.Border))
@@ -283,9 +312,9 @@ namespace IPFinder
                 for (int i = 0; i < labels.Length; i++)
                 {
                     int y = details.Top + i*h;
-                    var rect = new Rectangle(x, y, w, h);
-                    Gfx.Text(g, labels[i], Theme.F(9.5f), Theme.Muted, rect, TextFormatFlags.VerticalCenter);
-                    Gfx.Text(g, values[i] ?? "—", Theme.F(9.5f, monospace: i >= 2), Theme.Ink, rect,
+                    int labelW = Gfx.Measure(labels[i], Theme.F(9.5f)).Width + Theme.S(8);
+                    Gfx.Text(g, labels[i], Theme.F(9.5f), Theme.Muted, new Rectangle(x, y, labelW, h), TextFormatFlags.VerticalCenter);
+                    Gfx.Text(g, values[i] ?? "—", Theme.F(9.5f, monospace: i >= 2), Theme.Ink, new Rectangle(x + labelW, y, w - labelW, h),
                         TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
                     g.DrawLine(pen, x, y+h, x+w, y+h);
                 }

@@ -280,6 +280,20 @@ foreach ($wired in $app.GetType('IPFinder.AdapterInfo')::ListWired()) {
     Assert-Result ($power::InstanceId($wired.Id) -match '^[^"]+\\[^"]+$') "Hardware ID found for $($wired.Name)"
 }
 
+# A switch's advertised chassis MAC can differ from the Ethernet frame's source.
+$switchInfo = $app.GetType('IPFinder.SwitchInfo')
+[byte[]]$lldp = 1,128,194,0,0,14, 2,0,0,0,0,1, 136,204, 2,7,4,2,0,0,0,0,3,
+               4,3,5,49,50, 6,2,0,120, 14,4,0,4,0,4, 0,0
+$unnamed = $switchInfo::Parse($lldp, $null)
+$lldp[16] = 7  # Locally assigned chassis ID, not a MAC.
+$localId = $switchInfo::Parse($lldp, $null)
+[byte[]]$cdp = 1,0,12,204,204,204, 2,0,0,0,0,17, 0,26, 170,170,3,0,0,12,32,0,
+              2,180,0,0, 0,1,0,6,83,49, 0,4,0,8,0,0,0,8
+$noPort = $switchInfo::Parse($cdp, $null)
+Assert-Result ($unnamed.IsBridge -and $unnamed.Details().Contains('Switch MAC address: 02:00:00:00:00:03')) 'LLDP uses the advertised chassis MAC'
+Assert-Result (!$localId.Mac -and !$localId.Details().Contains('Switch MAC address')) 'Other LLDP chassis IDs are not MACs'
+Assert-Result ($noPort.IsBridge -and !$noPort.Mac -and $noPort.Details().Contains('Frame source MAC: 02:00:00:00:00:11')) 'CDP source is labelled separately'
+
 # Check the status bar, Restore and closing in demo windows. No hardware commands run.
 $instance = [Reflection.BindingFlags]'Instance,NonPublic'
 $demo = $app.GetType('IPFinder.DemoScanner')
@@ -299,6 +313,21 @@ try {
         $restore.GetType().GetMethod('OnClick', $instance).Invoke($restore, @([EventArgs]::Empty))
         Assert-Result (!$net::Pending -and $network.Text -eq 'Network settings unchanged' -and $local.Text -eq 'Local IP: 169.254.83.17') 'Restore returns to the original demo IP'
     }
+    $result = $form.GetField('result', $instance)
+    $nameLine = $form.GetField('nameLine', $instance).GetValue($window)
+    $portLine = $form.GetField('portLine', $instance).GetValue($window)
+    $heading = $form.GetField('heading', $instance).GetValue($window)
+    $result.SetValue($window, $unnamed)
+    $form.GetMethod('UpdateAll', $instance).Invoke($window, $null)
+    Assert-Result ($heading.Text.Contains('Switch identified') -and $nameLine.Text -eq 'Not advertised' -and $portLine.Text -eq '12') 'Missing switch name is never filled from a MAC'
+    $result.SetValue($window, $noPort)
+    $form.GetMethod('UpdateAll', $instance).Invoke($window, $null)
+    Assert-Result ($nameLine.Text -eq 'S1' -and $portLine.Text -eq 'Not advertised') 'A missing port stays unknown'
+    $localId.IsBridge = $false
+    $result.SetValue($window, $localId)
+    $form.GetMethod('UpdateAll', $instance).Invoke($window, $null)
+    Assert-Result ($heading.Text.Contains('Switch unconfirmed')) 'A neighbour alone does not identify a switch'
+
     $net::AppliedIp = $demo::FakeConnect('192.0.2.88')
     $window.Close()
     Assert-Result ($window.IsDisposed -and !$net::Pending -and !$net::AppliedIp) 'Closing with a temporary IP restores the original demo settings'
