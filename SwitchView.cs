@@ -167,7 +167,7 @@ namespace IPFinder
 
             bool looking = search != null, found = result != null;
             heading.ForeColor = !up || failed ? Theme.Error : found && result.IsBridge ? Theme.Live :
-                searched ? Theme.Unidentified : Theme.Ink;
+                  searched ? Theme.Warning : Theme.Ink;
             heading.Text = !up ? "Cable disconnected" :
                 looking ? (cancel.IsCancellationRequested ? "Stopping…" : "Listening for a switch…") :
                 failed ? "Couldn't listen on this adapter" :

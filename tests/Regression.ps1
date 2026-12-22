@@ -280,11 +280,31 @@ foreach ($wired in $app.GetType('IPFinder.AdapterInfo')::ListWired()) {
     Assert-Result ($power::InstanceId($wired.Id) -match '^[^"]+\\[^"]+$') "Hardware ID found for $($wired.Name)"
 }
 
-# Simulate a slow adapter restart in an unseen demo window. No hardware commands run.
+# Check the status bar, Restore and closing in demo windows. No hardware commands run.
 $instance = [Reflection.BindingFlags]'Instance,NonPublic'
+$demo = $app.GetType('IPFinder.DemoScanner')
 $net::DemoMode = $true
 $window = [Activator]::CreateInstance($form, [object[]]@($true))
 try {
+    $null = $window.Handle
+    $local = $form.GetField('laptop', $instance).GetValue($window)
+    $network = $form.GetField('network', $instance).GetValue($window)
+    $restore = $form.GetField('restore', $instance).GetValue($window)
+    foreach ($switchMode in $false, $true) {
+        $form.GetMethod('SelectMode', $instance).Invoke($window, @($switchMode))
+        $net::AppliedIp = $demo::FakeConnect('192.0.2.88')
+        $form.GetMethod('RefreshAdapters', $instance).Invoke($window, $null)
+        $form.GetMethod('UpdateAll', $instance).Invoke($window, $null)
+        Assert-Result ($network.Text -eq 'Network settings modified' -and $local.Text -eq 'Local IP: 192.0.2.89') 'Show the temporary IP and modified settings'
+        $restore.GetType().GetMethod('OnClick', $instance).Invoke($restore, @([EventArgs]::Empty))
+        Assert-Result (!$net::Pending -and $network.Text -eq 'Network settings unchanged' -and $local.Text -eq 'Local IP: 169.254.83.17') 'Restore returns to the original demo IP'
+    }
+    $net::AppliedIp = $demo::FakeConnect('192.0.2.88')
+    $window.Close()
+    Assert-Result ($window.IsDisposed -and !$net::Pending -and !$net::AppliedIp) 'Closing with a temporary IP restores the original demo settings'
+
+    # Simulate a slow adapter restart while closing.
+    $window = [Activator]::CreateInstance($form, [object[]]@($true))
     $null = $window.Handle
     $form.GetMethod('SelectMode', $instance).Invoke($window, @($true))
     $restart = [Threading.Tasks.TaskCompletionSource[string]]::new()

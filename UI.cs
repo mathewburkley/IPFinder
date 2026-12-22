@@ -30,7 +30,7 @@ namespace IPFinder
         public static Color OnPrimary => PickColor(0xffffff, 0x082c28);
         public static Color Selection => PickColor(0xd5f1eb, 0x203a37);
         public static Color Live => PickColor(0x10734c, 0x80d9a8);
-        public static Color Unidentified => PickColor(0x905500, 0xffc480);
+        public static Color Warning => PickColor(0x905500, 0xffc480);
         public static Color Error => PickColor(0xa32319, 0xff998f);
         public static readonly Font Icon = new Font("Segoe MDL2 Assets", 10f);
 
@@ -426,8 +426,8 @@ namespace IPFinder
 
             int barH = Theme.S(44);
             footer.SetBounds(0, h - barH, w, barH);
-            link.SetBounds(pad, 0, Theme.S(155), barH);
-            laptop.SetBounds(link.Right, 0, Theme.S(210), barH);
+            link.SetBounds(pad, 0, Theme.S(180), barH);
+            laptop.SetBounds(link.Right, 0, Theme.S(194), barH);
             restore.SetBounds(w - pad - Theme.S(106), Theme.S(5), Theme.S(106), barH - Theme.S(10));
             int end = restore.Visible ? restore.Left - gap : w - pad;
             network.SetBounds(laptop.Right, 0, Math.Max(0, end - laptop.Right), barH);
@@ -546,7 +546,9 @@ namespace IPFinder
         void RefreshAdapters()
         {
             adapters = demo ? DemoScanner.FakeAdapters() : AdapterInfo.ListWired();
-            if (selectedAdapterId == null || !adapters.Any(a => a.Id == selectedAdapterId))
+            // A restart can briefly remove the selected adapter. Show the link drop without
+            // choosing a different adapter for the rest of Blink.
+            if (!blinking && (selectedAdapterId == null || !adapters.Any(a => a.Id == selectedAdapterId)))
                 selectedAdapterId = adapters.Count > 0 ? adapters[0].Id : null;
             lastAdapter = U.NowSec();
         }
@@ -806,8 +808,11 @@ namespace IPFinder
             if (toast.Visible && now > toastUntil) toast.Visible = false;
             if (now - lastSlow < 0.3) return;
             lastSlow = now;
-            // While blinking, the adapter disappears for a moment. Keep it selected until it's back.
-            if (now - lastAdapter > 2 && !blinking) { RefreshAdapters(); if (!demo && scanAdapterId != null) RefreshOwnAddresses(); }
+            if (now - lastAdapter > 2)
+            {
+                RefreshAdapters();
+                if (!demo && !blinking && scanAdapterId != null) RefreshOwnAddresses();
+            }
             var changes = table.SnapshotIfChanged(ref lastVersion);
             if (changes != null)
             {
@@ -906,26 +911,22 @@ namespace IPFinder
         void UpdateAll()
         {
             var cur = Current;
-            bool pending = NetConfig.Pending && !blinking;   // blinking puts its own settings back
-            string port = cur == null ? "No Ethernet adapter" : cur.Name + " · " + cur.Description;
+            string port = cur != null ? cur.Name + " · " + cur.Description : blinking ? adapter.Text : "No Ethernet adapter";
             if (adapter.Text != port) { adapter.Text = port; tips.SetToolTip(adapter, port); }
             adapter.Enabled = adapters.Count > 0 && !busyConnecting && !blinking && search == null &&
                               !scanner.Running && state != ScanState.Scanning && state != ScanState.Stopping;
-            if (switchMode) UpdateSwitch(cur);
+            if (switchMode) { UpdateSwitch(cur); cur = Current; }
             else { UpdateActions(); UpdateResults(); info.Invalidate(); }
             bool up = cur != null && cur.Up;
-            string speed = up && cur.Speed > 0 && cur.Speed < 1000000000000L ?
-                (cur.Speed >= 1000000000 ? (cur.Speed / 1000000000d).ToString("0.##") + " Gbps" : cur.Speed / 1000000 + " Mbps") + " link" :
-                "Ethernet connected";
-            link.Text = "●   " + (up ? speed : cur == null ? "No Ethernet port" : "Cable disconnected");
+            link.Text = up ? "●   Ethernet connected" : "●   Ethernet disconnected";
             link.ForeColor = up ? Theme.Live : Theme.Error;
-            laptop.Text = "Laptop IP   " + (cur?.Ipv4 ?? "—");
+            laptop.Text = "Local IP: " + (cur?.Ipv4 ?? "—");
             laptop.ForeColor = Theme.Muted;
-            footer.BackColor = pending ? Theme.Selection : Theme.Bg;
-            network.ForeColor = pending ? Theme.Accent : Theme.Muted;
-            network.Text = !pending ? "Laptop network settings unchanged" :
-                NetConfig.AppliedIp == null ? "Restore needed" :
-                NetConfig.AppliedIp == cur?.Ipv4 ? "Temporary IP · Restores on exit" : "Temporary IP " + NetConfig.AppliedIp;
+            // Blink creates a safety backup but doesn't assign a temporary IP.
+            bool pending = NetConfig.Pending && !blinking;
+            footer.BackColor = Theme.Bg;
+            network.ForeColor = pending ? Theme.Warning : Theme.Muted;
+            network.Text = pending ? "Network settings modified" : "Network settings unchanged";
             restore.Enabled = !busyConnecting;
             if (restore.Visible != pending) { restore.Visible = pending; DoLayout(); }
         }

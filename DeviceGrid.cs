@@ -319,7 +319,7 @@ namespace IPFinder
             if (col == Status)
             {
                 var device = (Device)Rows[e.RowIndex].Tag;
-                var dot = device?.PrimaryIp == null ? Theme.Unidentified : device.SameIpAs.Count > 0 ? Theme.Error : Theme.Live;
+                var dot = device?.PrimaryIp == null ? Theme.Warning : device.SameIpAs.Count > 0 ? Theme.Error : Theme.Live;
                 Gfx.Hq(g);
                 Gfx.Dot(g, dot, rect.Left + Theme.S(12), rect.Top + rect.Height / 2, Theme.S(6));
             }
