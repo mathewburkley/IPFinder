@@ -47,6 +47,17 @@ $bench.Observe($first, '198.51.100.11', 'arp')
 $bench.Observe($second, '192.0.2.20', 'arp')
 $bench.Observe($second, '192.0.2.21', 'ip')
 $bench.Observe($second, '192.0.2.20', 'arp')
+# The old address can also be a normal IP when the camera falls back to link-local.
+$fallback = New-TestTable
+$fallback.Observe($first, '192.0.2.50', 'arp')
+$fallback.Observe($first, '169.254.22.7', 'announce')
+foreach ($method in 'arpreply', 'arp', 'ip', 'onvif') {
+    $fallback.Observe($first, '192.0.2.50', $method)
+    Assert-Result ($fallback.Snapshot()[0].PrimaryIp -eq '169.254.22.7') "Link-local announcement survives late $method"
+}
+$fallback.Observe($second, '192.0.2.51', 'arpscan')
+$fallback.Observe($second, '169.254.22.8', 'ip')
+Assert-Result ($fallback.Snapshot()[1].PrimaryIp -eq '192.0.2.51') 'Link-local alias leaves the factory address in place'
 # Late ARP from the previous address after an announcement should not flip it back after 10 quiet seconds.
 $table.Observe($devices[3].Mac, '198.51.100.80', 'arp')
 # A router that answers ARP for everything (proxy ARP) keeps only the address it really uses.
@@ -84,6 +95,9 @@ Assert-Result ($after[0].PrimaryIp -eq '198.51.100.11' -and $after[0].OtherIps[0
 Assert-Result (!$after[0].Mask -and !$after[0].Gateway) 'Old network settings cleared'
 Assert-Result ($after[1].PrimaryIp -eq '192.0.2.20') 'Active original IP cancels a pending change'
 Assert-Result ($table.Snapshot()[3].PrimaryIp -eq '198.51.100.81') 'Late traffic and ARP cannot undo an announcement'
+Assert-Result ($fallback.Snapshot()[0].PrimaryIp -eq '169.254.22.7') 'Late packets cannot switch back after ten seconds'
+$fallback.Observe($first, '192.0.2.50', 'ip')
+Assert-Result ($fallback.Snapshot()[0].PrimaryIp -eq '192.0.2.50') 'Fresh traffic after the quiet period can return to the normal address'
 $analyzer::Frame($forwarded, $switch, $null)
 $device = $switch.Snapshot()[0]
 Assert-Result ($device.PrimaryIp -eq '192.0.2.1' -and !$device.OtherIps.Count) 'Quiet router keeps its address'
@@ -149,6 +163,8 @@ $ll.Observe($second, '169.254.22.8', 'ip')
 $llDevices = $ll.Snapshot()
 Assert-Result ($llDevices[0].PrimaryIp -eq '169.254.22.7') 'Link-local announcement is followed'
 Assert-Result ($llDevices[1].PrimaryIp -eq '192.0.2.51') 'Dual-homed link-local alias does not override normal IP'
+$ll.Observe($first, '192.0.2.50', 'announce')
+Assert-Result ($ll.Snapshot()[0].PrimaryIp -eq '192.0.2.50') 'A fresh announcement can move straight back to the old IP'
 
 # Forwarded Hikvision SADP multicast naming another MAC must not overwrite the router entry.
 $sadpXml = [Text.Encoding]::UTF8.GetBytes('<ProbeMatch><IPv4Address>198.51.100.99</IPv4Address><IPv4SubnetMask>255.255.255.0</IPv4SubnetMask><IPv4Gateway>198.51.100.1</IPv4Gateway><MAC>02-00-00-00-00-11</MAC></ProbeMatch>')

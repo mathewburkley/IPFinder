@@ -428,22 +428,20 @@ namespace IPFinder
             // A quiet camera may only answer ARP. A router may answer on someone else's behalf.
             // Keep a lone answer until we see the sender's own traffic. Two different answers
             // from the same MAC leave us unsure which address, if either, belongs to it.
-            if (replyOnly && ip != PrimaryIp && sent)
+            if (answer && (answersForOthers || (PrimaryIp != null && ip != PrimaryIp)))
             {
-                IpSeen.Remove(PrimaryIp);
-                if (answer)
+                if (replyOnly)
                 {
+                    IpSeen.Remove(PrimaryIp);
                     answersForOthers = true;
                     SetPrimary(null, false, 0);
-                    return false;
                 }
-                // Remember the old address so a delayed packet can't undo this change.
-                SetPrimary(ip, true, mono);
+                return false;
             }
-            // An answer alone must never add an alias or start the ten-second IP change timer.
-            if (answer && (answersForOthers || (PrimaryIp != null && ip != PrimaryIp))) return false;
 
             var now = DateTime.Now;
+            // A link-local alias only takes over from a normal address if the device announces it.
+            bool linkLocalAlias = !announced && U.IsLinkLocal(ip) && !U.IsLinkLocal(PrimaryIp);
             if (ip == PrimaryIp)
             {
                 if (!answer && sent) replyOnly = false;
@@ -454,15 +452,15 @@ namespace IPFinder
                 SetPrimary(ip, sent, mono);
                 replyOnly = answer;
             }
-            else if (U.IsLinkLocal(ip) != U.IsLinkLocal(PrimaryIp))
+            else if (sent && !linkLocalAlias)
             {
-                // Prefer a normal IP over link-local, unless the device explicitly announced a fallback to link-local.
-                if (!U.IsLinkLocal(ip) || announced) SetPrimary(ip, sent, mono);
-            }
-            else if (sent)
-            {
-                if (announced || !primarySent || mono - primaryHeard >= QuietSeconds)
+                // Prefer a new normal IP, but don't let a late packet from the old one undo a fallback.
+                bool newNormal = U.IsLinkLocal(PrimaryIp) && !U.IsLinkLocal(ip) && ip != previousIp;
+                if (announced || newNormal || replyOnly || !primarySent || mono - primaryHeard >= QuietSeconds)
+                {
+                    if (replyOnly) IpSeen.Remove(PrimaryIp);
                     SetPrimary(ip, true, mono);
+                }
                 // A late packet from the previous address shouldn't undo a fresh change.
                 else if (ip != previousIp) { pendingIp = ip; pendingHeard = mono; }
             }
