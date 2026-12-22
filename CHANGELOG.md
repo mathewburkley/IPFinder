@@ -3,6 +3,13 @@
 What changed in each version of IP Finder. Newest first.
 Download the latest version: https://github.com/mathewburkley/IPFinder/releases/latest
 
+## 2.15 (2026-12-21)
+
+### Changed
+- The tabs are now Device Discovery and Port Locator. Look for the magnifying glass to find devices or the connected nodes to locate a switch port.
+- The Port Locator page is titled Switch Port Locator. The instructions on both tabs now use the exact button names, Discover Devices and Find Switch.
+- Export and the Light or Dark menu open as before, with the down arrows removed.
+
 ## 2.14 (2026-12-21)
 
 ### Fixed
