@@ -1014,7 +1014,8 @@ namespace IPFinder
             }
         }
 
-        // When the window closes: stop scanning, stop pktmon, put network settings back.
+        // When the window closes: stop scanning, put network settings back, stop pktmon.
+        // Settings come first because Windows only waits a few seconds for an app during a shutdown.
         void OnClosingForm(object sender, FormClosingEventArgs e)
         {
             if (closing) return;
@@ -1031,6 +1032,9 @@ namespace IPFinder
             scanner.Stop();
             StopBlink();
             cancel?.Cancel();
+            // Let the address check remove its temporary routes first. A shutdown clears those anyway.
+            if (e.CloseReason != CloseReason.WindowsShutDown) scanner.PauseSweep(10000);
+            if (NetConfig.Pending) { var err = demo ? DemoScanner.FakeRestore() : NetConfig.Restore(); if (err != null) Log.Write("restore on exit failed: " + err); }
             if (search != null)
             {
                 try { search.Wait(8000); } catch (AggregateException ex) { Log.Write(ex.Message); }
@@ -1038,7 +1042,6 @@ namespace IPFinder
             var stopTimer = Stopwatch.StartNew();
             while (scanner.Running && stopTimer.ElapsedMilliseconds < 15000) Thread.Sleep(100);
             if (!demo && Pktmon.Available) { string o; Proc.Run(Pktmon.Exe, "stop", 10000, out o); }
-            if (NetConfig.Pending) { var err = demo ? DemoScanner.FakeRestore() : NetConfig.Restore(); if (err != null) Log.Write("restore on exit failed: " + err); }
             Log.Write("exit");
         }
     }
