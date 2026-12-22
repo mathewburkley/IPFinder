@@ -108,7 +108,8 @@ the look there first.
 
 The app writes an editable list to `C:\ProgramData\IPFinder\default-logins.txt` on first
 run and reads from it. Edit that file to correct or add devices; the format is one line
-per device: `match-keyword | vendor | username | password | note`. These are **common
+per device: `match-keyword | vendor | username | password | note`. A keyword must match a whole
+word or number, so `acti` doesn't match Actiontec, but `1502` does match LP1502. These are **common
 defaults only** — verify them, and note that many newer devices force you to set a
 password on first login.
 

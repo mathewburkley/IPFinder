@@ -185,6 +185,18 @@ Assert-Result ($m2.Count -eq 0) 'Wi-Fi-only fallback capture never leaks'
 $m3 = $pktmon::MatchInterfaces([string[]]@('Realtek USB GbE 00-E0-4C-68-99-99', 'Realtek USB GbE 00-E0-4C-68-01-02'), $adapter)
 Assert-Result ($m3.Count -eq 1 -and $m3.Contains(1)) 'Identical USB dongle matches by MAC'
 
+# Default logins: a keyword inside a longer word is a different company or model.
+$static = [Reflection.BindingFlags]'Static,NonPublic'
+$credsType = $app.GetType('IPFinder.Creds')
+$builtIn = $credsType.GetMethod('Parse', $static).Invoke($null, (, [string[]]$credsType.GetField('BuiltIn', $static).GetValue($null)))
+foreach ($maker in 'Actiontec', 'Shenzhen Shidean Legrand', 'SHENZHEN MERCURY', 'Stereotaxis') {
+    Assert-Result ($credsType::LookupIn($builtIn, $maker, [string[]]@(), $true) -eq $null) "No default login for $maker"
+}
+Assert-Result ($credsType::LookupIn($builtIn, 'Unknown maker', [string[]]@('IPC-T42N'), $true) -eq $null) 'Model T42N is not a 2N intercom'
+foreach ($maker in 'ACTi', 'HID', '2N', 'Mercury Security', 'Axis', 'Hikvision', 'Dahua') {
+    Assert-Result ($credsType::LookupIn($builtIn, $maker, [string[]]@(), $true) -ne $null) "Default login still found for $maker"
+}
+
 # Creds skips Bosch camera entry for non-ONVIF panels but keeps checking later custom entries.
 $credType = $app.GetType('IPFinder.Cred')
 $c1 = [Activator]::CreateInstance($credType); $c1.Match = 'bosch'; $c1.Vendor = 'Bosch'; $c1.User = 'service'; $c1.Pass = '(set)'

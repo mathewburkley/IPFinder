@@ -217,7 +217,7 @@ namespace IPFinder
             "acti|ACTi|Admin|123456|Note the capital A in Admin.",
             "panasonic|Panasonic / i-PRO|admin|12345|Older units; newer i-PRO set the password on first login.",
             "sony|Sony|admin|admin|",
-            "mercury|Mercury Security|admin|password|Only works while DIP switch 1 is ON. Log in within about 5 minutes of turning it on, make your own login, then turn DIP 1 back OFF.",
+            "mercury security|Mercury Security|admin|password|Only works while DIP switch 1 is ON. Log in within about 5 minutes of turning it on, make your own login, then turn DIP 1 back OFF.",
             "hid|HID|-|-|HID VertX/Edge/Aero controllers vary by model - verify the default for the specific unit. Many are managed from the access software.",
             "2n|2N|admin|2n|Intercoms.",
             "ubiquiti|Ubiquiti|ubnt|ubnt|Legacy only - UniFi devices get their password during adoption.",
@@ -266,7 +266,10 @@ namespace IPFinder
         // written once, so without this a laptop would keep the old text forever.
         static readonly Dictionary<string, string> Corrected = new Dictionary<string, string> {
             { "mercury|Mercury Security|-|-|Mercury LP/EP panels are set up from the access-control head-end, not a device login. Verify any web-page default with your head-end docs.",
-              "mercury|Mercury Security|admin|password|Only works while DIP switch 1 is ON. Log in within about 5 minutes of turning it on, make your own login, then turn DIP 1 back OFF." },
+              "mercury security|Mercury Security|admin|password|Only works while DIP switch 1 is ON. Log in within about 5 minutes of turning it on, make your own login, then turn DIP 1 back OFF." },
+            // "mercury" alone also matched Shenzhen Mercury, which makes home routers.
+            { "mercury|Mercury Security|admin|password|Only works while DIP switch 1 is ON. Log in within about 5 minutes of turning it on, make your own login, then turn DIP 1 back OFF.",
+              "mercury security|Mercury Security|admin|password|Only works while DIP switch 1 is ON. Log in within about 5 minutes of turning it on, make your own login, then turn DIP 1 back OFF." },
         };
 
         // Swap in corrected lines. A line the tech edited no longer matches the old text, so it's left alone.
@@ -325,13 +328,31 @@ namespace IPFinder
             return LookupIn(entries, vendor, names, isCamera);
         }
 
+        // Is the keyword in the text, without cutting a word or a number in half? "acti" isn't in
+        // "Actiontec" and "2n" isn't in "T42N", but "b8512" is in "B8512G" and "1502" is in "LP1502".
+        static bool HasKeyword(string text, string keyword)
+        {
+            for (int at = text.IndexOf(keyword, StringComparison.Ordinal); at >= 0; at = text.IndexOf(keyword, at + 1, StringComparison.Ordinal))
+            {
+                int end = at + keyword.Length;
+                if ((at == 0 || !SameKind(text[at - 1], text[at])) &&
+                    (end == text.Length || !SameKind(text[end - 1], text[end]))) return true;
+            }
+            return false;
+        }
+
+        static bool SameKind(char a, char b)
+        {
+            return (char.IsLetter(a) && char.IsLetter(b)) || (char.IsDigit(a) && char.IsDigit(b));
+        }
+
         public static Cred LookupIn(IEnumerable<Cred> entries, string vendor, IEnumerable<string> names, bool isCamera)
         {
             var hay = ((vendor ?? "") + " " + (names == null ? "" : string.Join(" ", names))).ToLowerInvariant();
             if (hay.Trim().Length == 0) return null;
             foreach (var c in entries)
             {
-                if (c.Match.Length == 0 || !hay.Contains(c.Match)) continue;
+                if (c.Match.Length == 0 || !HasKeyword(hay, c.Match)) continue;
                 // Bosch makes cameras and alarm panels with the same MAC prefix. The Bosch entry is a
                 // camera login, so skip it for non-camera devices while still allowing later custom entries.
                 if (c.Match == "bosch" && !isCamera) continue;
