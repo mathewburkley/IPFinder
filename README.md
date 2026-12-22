@@ -7,12 +7,12 @@ end of a cable. Discovery leaves the laptop's IP address alone.
 ## Discover devices
 
 1. Plug into a device or switch. A directly connected PoE device needs power from an injector.
-2. Choose your wired adapter and press **Find device**. The first result is selected automatically.
+2. Choose your wired adapter and press **Discover devices**.
    Press **Stop** to finish early. **Scan again** starts a fresh list.
 3. Pick a row to see its IP addresses, manufacturer, model, discovery methods and available default
    login. Click a column heading to sort, drag its edge to resize, or right-click a row to copy a value.
-   Tick the box beside each device you want to export (**Space** ticks the highlighted row; the box
-   in the heading ticks every row shown). **Export** below the table copies the ticked devices to the
+   Tick the box beside each device you want to export. **Space** ticks the highlighted row and the box
+   in the heading ticks every row shown. **Export** beside the search box copies the ticked devices to the
    clipboard, or saves them as a CSV file for Excel or a lined-up text file for Notepad. With nothing
    ticked, it exports every device. The list has IP, MAC, maker, model, subnet mask, gateway, other
    IPs and status. A tick only chooses what to export. Connect and the details use the highlighted row.
@@ -20,9 +20,10 @@ end of a cable. Discovery leaves the laptop's IP address alone.
    appears. Check the MAC addresses and tick the devices you want before exporting.
 4. Press **Ctrl+F** to search by IP, MAC, model or manufacturer. **Esc** in the search box clears it.
    If the search hides your selection, pick a visible row before connecting.
-5. **Copy IP** puts the address on the clipboard. **Connect & open web page** may temporarily
-   put your laptop on the device's subnet. **Restore** is available on both tabs while settings
-   need restoring. Closing IP Finder with the **X** also restores the saved settings.
+5. **Copy IP address** puts the address on the clipboard. **Connect & open web interface** may
+   temporarily put your laptop on the device's subnet. The bottom bar shows the selected adapter's
+   Ethernet connection and local IP. If you see **Network settings modified**, select **Restore**
+   on either tab or close IP Finder with the **X** to restore the saved settings.
 
 Resize or maximize the window to suit your screen. On narrow windows, manufacturer and MAC
 appear on a second line in the same row. The **Dark** or **Light** menu at the top changes
@@ -31,19 +32,22 @@ the appearance. The app remembers your choice in `%LocalAppData%\IPFinder\appear
 ## Trace switch port
 
 When it's OK to take the device offline, unplug it and plug the drop into your
-laptop. Choose **Trace switch port** and **Find switch**. It listens for up to two minutes
-for an LLDP or CDP announcement, then shows the switch name and port, plus the
-model, VLAN and management IP when the switch shares them. Check **More details**
-for the full information, or **Copy switch info** for your notes.
+laptop. Choose **Trace switch port**, select your adapter and click **Find switch**.
+IP Finder listens for LLDP or CDP announcements for about two minutes. **Switch identified**
+shows the switch name and connected port when the switch advertises them. **Switch information**
+shows the discovery protocol and any advertised VLAN, management IP and switch MAC address.
+Use **More details** to see other information such as the advertised model, or **Copy switch info**
+for your notes.
 
-- It only works with managed switches that have LLDP or CDP turned on.
+- Automatic identification requires a managed switch with LLDP or CDP turned on.
   **Switch unidentified** means no usable announcement arrived (often an unmanaged switch).
 - A small switch between you and the main switch can hide announcements, or the
   result may show that small switch instead.
-- It is not a cable tester: it doesn't test PoE, cable length or wiring faults.
+- IP Finder does not verify PoE delivery, cable wiring or cable integrity.
 
-**Blink port light** restarts your laptop's Ethernet adapter about every ten seconds for up to a
-minute. Look for the one port whose light goes fully off, then comes back. Anything using that
+**Blink port light** can help even on an unmanaged switch. It restarts your laptop's Ethernet
+adapter repeatedly for up to one minute, waiting five seconds after the link returns before each
+repeat. Watch for the port whose light goes off and comes back on. Anything using that
 adapter disconnects while it runs, so don't use it over a remote session on that adapter. Your IP
 settings stay the same. The adapter is only ever restarted, never set to disabled, and IP Finder
 checks it's back before each repeat and before closing. If it's ever missing, reopen IP Finder or

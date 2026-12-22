@@ -100,8 +100,8 @@ IP moves to Other IPs and its mask and gateway disappear until the camera report
 
 ## Redesign checks
 
-- In demo mode, press **Find device**. The first device should stay selected as seven more arrive. The two Dahua cameras at 192.168.1.108 should both show **Duplicate IP** in red.
-  Pick the device waiting for DHCP. Copy IP and Connect should be disabled.
+- In demo mode, press **Discover devices**. The first device should stay selected as seven more arrive. The two Dahua cameras at 192.168.1.108 should both show **Duplicate IP** in red.
+  Pick the device waiting for DHCP. **Copy IP address** and **Connect & open web interface** should be disabled.
 - Sort by IP, resize columns and filter by a partial MAC. Check that Connect always targets the
   highlighted device. Clear the search and check that the previous selection returns.
 - Click **Light** in the appearance menu, then reopen it and choose **Dark**. Test the actual
@@ -110,10 +110,12 @@ IP moves to Other IPs and its mask and gateway disappear until the camera report
   close with **OK** or **Esc**. Compare the window and taskbar icons with the file in Explorer.
 - Try a maximized window and a small window. Check login notes, copy buttons, long model names
   and the status bar.
-- Simulate Connect, stop scanning and switch tabs. Restore should still be available. Also close
-  the window during Connect and verify the app finishes restoring before it exits.
-- Try cancelling a switch search, then find the simulated switch, expand its details and copy
-  the result. Check that starting and stopping the blink timer works and leaving the tab stops it.
+- Simulate Connect, stop scanning and switch tabs. Both tabs should show the temporary local IP,
+  **Network settings modified** in amber and **Restore**. Click **Restore** and check that the original
+  local IP returns. Also close during Connect and verify the app finishes restoring before it exits.
+- Try cancelling a switch search, then find the simulated switch. Check the switch name and port,
+  expand its details and copy the result. Start the blink timer. The app should ask you to stop
+  blinking before switching tabs.
 - On a bench, check a direct connection and a switch with several devices. Compare the adapter's
   original addresses, DHCP mode and gateways before and after Restore and a normal exit.
   Check unplugging and reconnecting the adapter and tracing a real managed switch.
@@ -133,7 +135,7 @@ IP moves to Other IPs and its mask and gateway disappear until the camera report
 
 - In demo mode, tick two rows. **Export** reads "Export 2 devices" and the heading box shows a dash.
   Sort by IP: the ticks stay on the same devices. Press **Space** on a row to tick or untick it.
-- Click the heading box: every row shown is ticked. Click again: all cleared, and **Export all** returns.
+- Click the heading box to tick every row shown. Click again to clear them and check that **Export** returns beside Search.
 - Search so a ticked device is hidden, then export: the hidden ticked device is still in the list.
 - **Export → Copy to clipboard**, paste into Excel: one row per ticked device, in IP order.
 - **Save as CSV file** and open it in Excel. **Save as text file** and open it in Notepad: the columns
@@ -157,7 +159,8 @@ The offline tests can't change a real adapter, so check these by hand before rel
 Blink port light restarts the real adapter, so only a bench test can prove it. Write down the adapter's
 settings (`ipconfig /all`) first and compare them after each check.
 
-- On a UniFi and a Cisco switch, the right port's light goes off and on about every ten seconds. On
+- On a UniFi and a Cisco switch, check that the right port's light goes off and on. Allow for
+  adapter restart time and a five-second wait after the link returns before each repeat. On
   Cisco, `show interfaces status err-disabled` stays empty afterwards.
 - Press **Stop blinking**, then try closing the window with **X** during a blink. The adapter is on both times.
 - Click **X** twice while the light is off. The window should finish stopping before it closes.

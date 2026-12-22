@@ -3,6 +3,15 @@
 What changed in each version of IP Finder. Newest first.
 Download the latest version: https://github.com/mathewburkley/IPFinder/releases/latest
 
+## 2.13 (2026-12-21)
+
+### Changed
+- Discover devices puts the IP address next to the checkbox and Export beside the search box. Tick devices to export a selection, or leave them clear to export the whole list.
+- Device details explains how to connect to the web interface and undo a temporary IP change.
+- Both tabs show the selected adapter's Ethernet connection and local IP. When IP Finder changes your settings, the status turns amber and Restore appears beside it.
+- Trace switch port highlights the switch name and connected port separately. Missing names and ports say "Not advertised". The switch MAC address appears only when the switch shares it.
+- The switch instructions explain when automatic identification works and how to use Blink port light even on an unmanaged switch. Each repeat waits five seconds after the link returns.
+
 ## 2.12 (2026-12-21)
 
 ### Fixed
