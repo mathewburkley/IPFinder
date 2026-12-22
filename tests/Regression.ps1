@@ -176,6 +176,27 @@ $adapter.Addrs.Add([Collections.Generic.KeyValuePair[string,string]]::new('169.2
 Assert-Result ($net::AlreadyReachable('169.254.22.7', $null, $adapter)) 'Link-local device reuses laptop link-local IP'
 Assert-Result (!$net::AlreadyReachable('192.0.2.10', $null, $adapter)) 'Normal device still needs temporary IP'
 
+# The backup must describe the original settings, and Restore must recognise them.
+function New-Adapter([bool]$dhcp, [string[]]$ips, [string[]]$gateways) {
+    $a = [Activator]::CreateInstance($app.GetType('IPFinder.AdapterInfo'))
+    $a.Dhcp = $dhcp
+    foreach ($ip in $ips) { $a.Addrs.Add([Collections.Generic.KeyValuePair[string,string]]::new($ip, '255.255.255.0')) }
+    foreach ($g in $gateways) { $a.Gateways.Add($g) }
+    return $a
+}
+$static = New-Adapter $false @('192.0.2.10', '192.0.2.11', '169.254.9.9') @('192.0.2.1')
+$saved = $net::SettingsLines($static)
+Assert-Result (($saved -join ' ') -eq 'dhcp=0 addr=192.0.2.10/255.255.255.0 addr=192.0.2.11/255.255.255.0 gw=192.0.2.1') 'Backup lists every static setting'
+Assert-Result ($net::SameSettings($saved, $static)) 'Unchanged static settings recognised'
+Assert-Result (!$net::SameSettings($saved, (New-Adapter $false @('192.0.2.10') @('192.0.2.1')))) 'Missing second address noticed'
+Assert-Result (!$net::SameSettings($saved, (New-Adapter $false @('192.0.2.10', '192.0.2.11') @()))) 'Missing gateway noticed'
+Assert-Result (!$net::SameSettings($saved, (New-Adapter $true @('192.0.2.10', '192.0.2.11') @('192.0.2.1')))) 'Static to DHCP noticed'
+$typed = $net::SettingsLines((New-Adapter $false @('169.254.1.5') @()))
+Assert-Result ($typed -contains 'addr=169.254.1.5/255.255.255.0') 'A typed-in link-local address is kept'
+$auto = $net::SettingsLines((New-Adapter $true @('192.0.2.77') @('192.0.2.1')))
+Assert-Result ($net::SameSettings($auto, (New-Adapter $true @() @()))) 'DHCP counts as original while waiting for an address'
+Assert-Result (!$net::SameSettings($auto, (New-Adapter $false @('192.0.2.77') @('192.0.2.1')))) 'DHCP to static noticed'
+
 # Pktmon fallback adapter matching: multi-layer NIC works, Wi-Fi-only never leaks, identical dongle picks by MAC.
 $pktmon = $app.GetType('IPFinder.Pktmon')
 $m1 = $pktmon::MatchInterfaces([string[]]@('Wi-Fi 11-22-33-44-55-66', 'Realtek USB GbE 00-E0-4C-68-01-02', 'Realtek USB GbE 00:E0:4C:68:01:02'), $adapter)

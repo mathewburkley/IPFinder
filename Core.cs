@@ -2052,6 +2052,28 @@ namespace IPFinder
 
         static int Netsh(string args) { string o; return Proc.Run(Proc.Netsh, args, 20000, out o); }
 
+        // The adapter's IP settings, one per line, as they're written in the backup file.
+        public static List<string> SettingsLines(AdapterInfo a)
+        {
+            var lines = new List<string> { "dhcp=" + (a.Dhcp ? "1" : "0") };
+            // Windows adds a 169.254.x.x address by itself when it has nothing better, so that one isn't a
+            // setting. If it's the only address and DHCP is off, someone typed it in, so keep it.
+            var typed = a.Addrs.Where(kv => !U.IsLinkLocal(kv.Key)).ToList();
+            if (typed.Count == 0 && !a.Dhcp) typed = a.Addrs;
+            lines.AddRange(typed.Select(kv => "addr=" + kv.Key + "/" + kv.Value));
+            lines.AddRange(a.Gateways.Select(g => "gw=" + g));
+            return lines;
+        }
+
+        // Does the adapter already have the settings in this backup? With DHCP the addresses come from
+        // the network, so only the DHCP switch itself matters.
+        public static bool SameSettings(IEnumerable<string> backup, AdapterInfo now)
+        {
+            var saved = backup.Where(l => l.StartsWith("dhcp=") || l.StartsWith("addr=") || l.StartsWith("gw=")).ToList();
+            if (now.Dhcp || saved.Contains("dhcp=1")) return now.Dhcp && saved.Contains("dhcp=1");
+            return new HashSet<string>(saved).SetEquals(SettingsLines(now));
+        }
+
         public static string Save(AdapterInfo a)
         {
             // If this adapter already has a backup, keep it: it holds the ORIGINAL settings from the first change.
@@ -2061,9 +2083,7 @@ namespace IPFinder
             sb.AppendLine("id=" + a.Id);
             sb.AppendLine("name=" + a.Name);
             sb.AppendLine("idx=" + a.Index);
-            sb.AppendLine("dhcp=" + (a.Dhcp ? "1" : "0"));
-            foreach (var kv in a.Addrs) if (!U.IsLinkLocal(kv.Key)) sb.AppendLine("addr=" + kv.Key + "/" + kv.Value);
-            foreach (var g in a.Gateways) sb.AppendLine("gw=" + g);
+            foreach (var line in SettingsLines(a)) sb.AppendLine(line);
             Directory.CreateDirectory(Folder);
             var path = Path.Combine(Folder, "restore-" + a.Id + ".txt");
             File.WriteAllText(path, sb.ToString());
@@ -2200,7 +2220,8 @@ namespace IPFinder
                 if (cur == null || cur.Index < 0) return "Plug in " + (get("name") ?? "the adapter") + " to restore its settings.";
                 int idx = cur.Index;
 
-                if (get("dhcp") == "1" || addrs.Count == 0)
+                if (SameSettings(lines, cur)) Log.Write("adapter already has its original settings");
+                else if (get("dhcp") == "1" || addrs.Count == 0)
                 {
                     // Already on DHCP (someone changed it in Windows)? Then there's nothing to undo, and
                     // netsh can report an error for it, which would keep "Restore needed" on forever.
