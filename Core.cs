@@ -726,7 +726,8 @@ namespace IPFinder
                 if (lastVersion == version) return null;
                 lastVersion = version;
                 list = d.Values.OrderBy(v => v.First).Select(v => v.Clone()).ToList();
-                foreach (var x in list) x.UsesLaptopIp = x.Mac != null && x.PrimaryIp != null && OwnIps.Contains(x.PrimaryIp);
+                // A laptop address can change while we're still waiting for the device's MAC.
+                foreach (var x in list) x.UsesLaptopIp = x.PrimaryIp != null && OwnIps.Contains(x.PrimaryIp);
             }
             // Group once by main IP. Only devices in the same group need comparing.
             var groups = list.Where(x => x.Mac != null && x.PrimaryIp != null).GroupBy(x => x.PrimaryIp);

@@ -215,6 +215,13 @@ Assert-Result ($clash.Count -eq 1 -and $clash[0].UsesLaptopIp -and $clash[0].Sam
 $own.SetOwn([string[]]@('02:00:00:00:00:02'), [string[]]@())
 $clash = $own.Snapshot()
 Assert-Result (!$clash[0].UsesLaptopIp -and !$clash[0].SameIpAs.Count) 'Conflict clears when the laptop gives up the IP'
+$ipOnly = New-TestTable
+$ipOnly.ObserveIpOnly('192.0.2.108', 'onvif', $null)
+$ipOnly.AddOwnIp('192.0.2.108')
+$row = $ipOnly.Snapshot()[0]
+Assert-Result (!$row.Mac -and $row.UsesLaptopIp -and $row.SameIpAs[0] -eq 'this laptop') 'A new laptop IP conflict blocks Connect before the MAC is known'
+$ipOnly.SetOwn([string[]]@('02:00:00:00:00:02'), [string[]]@())
+Assert-Result (!$ipOnly.Snapshot()[0].UsesLaptopIp) 'An IP-only device can be selected for Connect after the conflict clears'
 
 # Connect reuses an existing link-local address when talking to a link-local device.
 $adapter = [Activator]::CreateInstance($app.GetType('IPFinder.AdapterInfo'))
