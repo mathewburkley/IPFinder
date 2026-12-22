@@ -951,6 +951,8 @@ namespace IPFinder
                             HashSet<string> otherGw;
                             overlapsOther = NetConfig.OverlapsOtherSubnet(ip, mask, cur.Id, out otherGw);
                             avoid.AddRange(otherGw);
+                            // Let the address check remove its temporary routes before the laptop's IP changes.
+                            if (!scanner.PauseSweep(15000)) throw new Exception("Still checking default addresses. Try again in a few seconds.");
                             var mine = NetConfig.PickIp(ip, mask, cur, avoid);
                             if (mine == null) throw new Exception("Couldn't find a free address next to " + ip);
                             var e2 = NetConfig.Apply(cur, mine, mask);
@@ -972,6 +974,7 @@ namespace IPFinder
                     }
                 }
                 catch (Exception ex) { msg = ex.Message; err = true; Log.Write("connect failed: " + ex); }
+                finally { scanner.ResumeSweep(); }
                 try
                 {
                     BeginInvoke((Action)(() =>
@@ -993,7 +996,9 @@ namespace IPFinder
         void RestoreNetwork()
         {
             if (busyConnecting || !NetConfig.Pending) return;
+            if (!scanner.PauseSweep(15000)) { scanner.ResumeSweep(); ShowToast("Still checking default addresses. Try again in a few seconds.", true); return; }
             string err = demo ? DemoScanner.FakeRestore() : NetConfig.Restore();
+            scanner.ResumeSweep();
             connectedKey = null;
             RefreshAdapters();
             ShowToast(err == null ? "Network settings restored." : "Restore failed: " + err, err != null);
@@ -1076,6 +1081,8 @@ namespace IPFinder
             th.Start();
         }
         public void Stop() { run = false; }
+        public bool PauseSweep(int ms) { return true; }
+        public void ResumeSweep() { }
         public static List<AdapterInfo> FakeAdapters()
         {
             return new List<AdapterInfo> { new AdapterInfo { Id = "demo", Name = "Ethernet", Description = "Realtek USB GbE", Mac = "00:E0:4C:68:01:02", Up = true, Speed = 1000000000,

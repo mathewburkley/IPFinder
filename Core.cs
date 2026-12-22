@@ -1456,6 +1456,8 @@ namespace IPFinder
         bool Sweeping { get; }
         void Start(AdapterInfo a);
         void Stop();
+        bool PauseSweep(int ms);   // true once the address check has stopped and removed its routes
+        void ResumeSweep();
     }
 
     class Scanner : IScanner
@@ -1487,7 +1489,7 @@ namespace IPFinder
 
         public void Start(AdapterInfo a)
         {
-            ad = a; stop = false; warning = null;
+            ad = a; stop = false; holdSweep = false; warning = null;
             Log.Write("Scan start on " + a.Name + " / " + a.Description + " mac " + a.Mac + " ip " + (a.Ipv4 ?? "none") + " idx " + a.Index);
             lock (threads)
             {
@@ -1495,7 +1497,7 @@ namespace IPFinder
                 threads.Add(Spawn(CaptureLoop));
                 threads.Add(Spawn(ProbeLoop));
                 threads.Add(Spawn(ReceiveLoop));
-                threads.Add(Spawn(SweepOnce));
+                threads.Add(Spawn(SweepLoop));
             }
         }
 
@@ -1696,7 +1698,30 @@ namespace IPFinder
         }
 
         // ---- one-time ARP check of common factory-default addresses
-        void SweepOnce()
+        // The check adds temporary routes and deletes them when it ends. If Connect gave the laptop an
+        // address in the same range meanwhile, that delete could remove the route Connect needs. So
+        // Connect and Restore pause the check first, and afterwards it carries on with what's left.
+        readonly object sweepLock = new object();
+        volatile bool holdSweep;
+
+        public bool PauseSweep(int ms)
+        {
+            lock (sweepLock) holdSweep = true;
+            var timer = Stopwatch.StartNew();
+            while (sweeping && timer.ElapsedMilliseconds < ms) Thread.Sleep(50);
+            return !sweeping;
+        }
+
+        public void ResumeSweep() { holdSweep = false; }
+
+        void SweepLoop()
+        {
+            var tried = new HashSet<string>();
+            while (!stop && !SweepRest(tried)) Thread.Sleep(100);
+        }
+
+        // Checks every address not tried yet. Returns false if it was paused before the end.
+        bool SweepRest(HashSet<string> tried)
         {
             string local = null;
             for (int i = 0; i < 600 && !stop; i++)   // wait (up to ~60s) for the adapter to have an IPv4 address
@@ -1705,16 +1730,22 @@ namespace IPFinder
                 if (local != null) break;
                 Thread.Sleep(100);
             }
-            if (stop || local == null) { Log.Write("sweep skipped: no IPv4 on adapter"); return; }
-            var cur = AdapterInfo.Refresh(ad.Id) ?? ad;
-            int idx = cur.Index;
-            if (idx < 0) { Log.Write("sweep skipped: no interface index"); return; }
-
-            sweeping = true;
+            if (stop || local == null) { Log.Write("sweep skipped: no IPv4 on adapter"); return true; }
+            lock (sweepLock)
+            {
+                if (holdSweep) return false;
+                sweeping = true;
+            }
+            int idx = -1;
             var routes = new List<string>();
             var targets = new List<string>();
             try
             {
+                // Read the adapter again: Connect may have changed its address during a pause.
+                var cur = AdapterInfo.Refresh(ad.Id) ?? ad;
+                idx = cur.Index;
+                if (idx < 0) { Log.Write("sweep skipped: no interface index"); return true; }
+                local = cur.Ipv4 ?? local;
                 HashSet<string> otherGw;
                 var others = AdapterInfo.OtherSubnets(ad.Id, out otherGw);
                 Func<uint, uint, bool> overlapsOther = (net, mask) => others.Any(o => { uint m = Math.Min(mask, o[1]); return (net & m) == (o[0] & m) || (net & o[1]) == o[0]; });
@@ -1736,8 +1767,8 @@ namespace IPFinder
                     if (!onOurLink(v) && Routes.Add(ip + "/32", idx)) routes.Add(ip + "/32");
                     targets.Add(ip);
                 }
-                if (stop) return;
-                targets.RemoveAll(x => t.IsOwnIp(x) || x == local);
+                if (stop) return true;
+                targets.RemoveAll(x => t.IsOwnIp(x) || x == local || tried.Contains(x));
                 Log.Write("sweep: " + targets.Count + " addresses, " + routes.Count + " temporary routes");
 
                 var q = new Queue<string>(targets);
@@ -1747,18 +1778,20 @@ namespace IPFinder
                 {
                     var w = new Thread(() =>
                     {
-                        while (!stop)
+                        while (!stop && !holdSweep)
                         {
                             string ip;
                             lock (q) { if (q.Count == 0) return; ip = q.Dequeue(); }
                             var mac = Arp.Resolve(ip, local);
                             if (mac != null && !t.IsOwnMac(mac)) { t.Observe(mac, ip, "arpscan"); Interlocked.Increment(ref found); }
+                            lock (tried) tried.Add(ip);
                         }
                     }) { IsBackground = true };
                     w.Start(); workers.Add(w);
                 }
                 foreach (var w in workers) w.Join();
-                Log.Write("sweep done, " + found + " answered");
+                Log.Write((q.Count > 0 ? "sweep paused, " : "sweep done, ") + found + " answered");
+                return q.Count == 0;
             }
             finally
             {
