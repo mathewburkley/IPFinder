@@ -49,6 +49,14 @@ $bench.Observe($second, '192.0.2.21', 'ip')
 $bench.Observe($second, '192.0.2.20', 'arp')
 # Late ARP from the previous address after an announcement should not flip it back after 10 quiet seconds.
 $table.Observe($devices[3].Mac, '198.51.100.80', 'arp')
+# A router that answers ARP for everything (proxy ARP) keeps only the address it really uses.
+$proxy = New-TestTable
+$proxy.Observe($router, '192.0.2.1', 'arp')
+$proxy.Observe($second, '198.51.100.7', 'arpscan')
+1..30 | ForEach-Object { $proxy.Observe($router, "198.51.100.$_", 'arpscan') }
+$proxyFirst = New-TestTable
+1..30 | ForEach-Object { $proxyFirst.Observe($router, "198.51.100.$_", 'arpreply') }
+$proxyFirst.Observe($router, '192.0.2.1', 'ip')
 [int]$version = -1
 $before = $bench.SnapshotIfChanged([ref]$version)
 Assert-Result ($before[0].PrimaryIp -eq '192.0.2.10') 'Wait while old address is active'
@@ -61,6 +69,13 @@ Assert-Result ($table.Snapshot()[3].PrimaryIp -eq '198.51.100.81') 'Late traffic
 $analyzer::Frame($forwarded, $switch, $null)
 $device = $switch.Snapshot()[0]
 Assert-Result ($device.PrimaryIp -eq '192.0.2.1' -and !$device.OtherIps.Count) 'Quiet router keeps its address'
+
+foreach ($t in $proxy, $proxyFirst) {
+    $device = $t.Snapshot() | Where-Object { $_.Mac -eq $router }
+    Assert-Result ($device.PrimaryIp -eq '192.0.2.1' -and !$device.OtherIps.Count) 'Proxy ARP answers do not become router addresses'
+}
+$device = $proxy.Snapshot() | Where-Object { $_.Mac -eq $second }
+Assert-Result ($device.PrimaryIp -eq '198.51.100.7') 'A device that answers for one address is still found'
 
 $switch.Observe($first, '192.0.2.1', 'probe')
 $devices = $switch.Snapshot()

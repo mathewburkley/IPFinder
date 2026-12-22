@@ -392,13 +392,44 @@ namespace IPFinder
             return true;
         }
 
-        public void RecordIp(string ip, string method)
+        // Some routers answer ARP for addresses that belong to other devices ("proxy ARP"). One answer
+        // proves little, so remember which addresses we only know from answers. A device that answers
+        // for more than a few is a router doing this, and its answers are ignored from then on.
+        const int MaxAnswers = 4;
+        readonly HashSet<string> answeredOnly = new HashSet<string>();
+        bool answersForOthers;
+
+        void IgnoreAnswers()
         {
+            answersForOthers = true;
+            foreach (var ip in answeredOnly) IpSeen.Remove(ip);
+            if (pendingIp != null && answeredOnly.Contains(pendingIp)) pendingIp = null;
+            if (PrimaryIp != null && answeredOnly.Contains(PrimaryIp))
+            {
+                // Go back to the newest address it really used. With none, wait for its own traffic.
+                var real = IpSeen.OrderByDescending(k => k.Value).Select(k => k.Key).FirstOrDefault();
+                SetPrimary(real, real != null, U.NowSec());
+            }
+            answeredOnly.Clear();
+        }
+
+        // Returns false when the address was ignored.
+        public bool RecordIp(string ip, string method)
+        {
+            bool answer = method == "arpreply" || method == "arpscan";
+            if (!answer) answeredOnly.Remove(ip);
+            else if (!IpSeen.ContainsKey(ip))
+            {
+                if (answersForOthers) return false;
+                answeredOnly.Add(ip);
+                if (answeredOnly.Count > MaxAnswers) { IgnoreAnswers(); return false; }
+            }
+
             var now = DateTime.Now;
             double mono = U.NowSec();
             // The device said "this is my address": an ARP announcement, a DHCP request or its maker's discovery reply.
             bool announced = method == "announce" || method == "dhcp" || method == "discovery";
-            bool sent = announced || method == "arp" || method == "arpscan" || method == "ip";
+            bool sent = announced || answer || method == "arp" || method == "ip";
 
             if (ip == PrimaryIp)
             {
@@ -425,6 +456,7 @@ namespace IPFinder
                 var oldest = IpSeen.Where(k => k.Key != PrimaryIp && k.Key != pendingIp).OrderBy(k => k.Value).First();
                 IpSeen.Remove(oldest.Key);
             }
+            return true;
         }
 
         // Names worth showing. Factory hostnames like "axis-b8a44f6708cb" or "MAC000FE50E07E2"
@@ -502,7 +534,7 @@ namespace IPFinder
 
         void AddIp(Device x, string ip, string method)
         {
-            x.RecordIp(ip, method);
+            if (!x.RecordIp(ip, method)) return;
             // merge an IP-only entry learned from a socket reply
             Device io;
             if (x.Mac != null && d.TryGetValue("ip:" + ip, out io))
@@ -553,7 +585,7 @@ namespace IPFinder
             {
                 if (Skip(mac, ip)) return;
                 var x = Get(mac);
-                if (method != null) x.Methods.Add(method);
+                if (method != null) x.Methods.Add(method == "arpreply" ? "arp" : method);
                 if (U.IsUsableHostIp(ip))
                 {
                     // An ARP probe asks if an address is free. Don't assign it to this
@@ -867,7 +899,7 @@ namespace IPFinder
             else if (op == 2)
             {
                 if (spa == tpa) t.Observe(sha, spa, "announce");
-                else t.Observe(sha, spa, "arp");
+                else t.Observe(sha, spa, "arpreply");
             }
         }
 
@@ -1629,7 +1661,7 @@ namespace IPFinder
                     var mac = Arp.Resolve(from, sockIp);
                     if (mac != null)
                     {
-                        t.Observe(mac, from, "arp");
+                        t.Observe(mac, from, "arpreply");
                         t.SetLocation(mac, location);
                         foreach (var nm in names) t.Name(mac, nm);
                     }
