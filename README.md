@@ -27,8 +27,8 @@ end of a cable. Discovery leaves the laptop's IP address alone.
    on either tab or close IP Finder with the **X** to restore the saved settings.
 
 Resize or maximize the window to suit your screen. On narrow windows, manufacturer and MAC
-appear on a second line in the same row. The **Dark** or **Light** menu at the top changes
-the appearance. The app remembers your choice in `%LocalAppData%\IPFinder\appearance.txt`.
+appear on a second line in the same row. Click the **Dark** or **Light** button at the top
+to switch modes. The app remembers your choice in `%LocalAppData%\IPFinder\appearance.txt`.
 
 ## Switch Port Locator
 

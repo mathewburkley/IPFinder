@@ -106,8 +106,8 @@ IP moves to Other IPs and its mask and gateway disappear until the camera report
   Pick the device waiting for DHCP. **Copy IP address** and **Connect & open web interface** should be disabled.
 - Sort by IP, resize columns and filter by a partial MAC. Check that Connect always targets the
   highlighted device. Clear the search and check that the previous selection returns.
-- Click **Light** in the appearance menu, then reopen it and choose **Dark**. Test the actual
-  menu clicks so a crash while closing a menu gets caught. Restart to check the saved choice.
+- Click **Dark** or **Light**. The theme, button label and icon should change immediately with no menu.
+  Restart to check the saved choice, then click again on the other tab to switch back.
 - Open **More → About IP Finder** in each theme. Check the version and release notes, then
   close with **OK** or **Esc**. Compare the window and taskbar icons with the file in Explorer.
 - Try a maximized window and a small window. Check login notes, copy buttons, long model names

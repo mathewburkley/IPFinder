@@ -323,10 +323,13 @@ namespace IPFinder
             emptyHelp.TextChanged += (s, e) => PlaceEmptyMessage();
             toast.Visible = false;
             tips.SetToolTip(moreBtn, "More options");
-            tips.SetToolTip(appearance, "Appearance");
             tips.SetToolTip(update, "Download the newest IP Finder from GitHub");
             update.Click += (s, e) => { try { Process.Start("explorer.exe", "\"" + Program.DownloadPage + "\""); } catch { } };
-            appearance.Click += (s, e) => ShowThemeMenu();
+            appearance.Click += (s, e) => {
+                bool saved = Theme.Save(!Theme.Dark);
+                ApplyTheme();
+                if (!saved) ShowToast("Couldn't save this appearance for next time.", true);
+            };
             moreBtn.Click += (s, e) => ShowMoreMenu();
             adapter.Click += (s, e) => ShowAdapterMenu();
             scan.Click += (s, e) => { if (state == ScanState.Scanning) StopScan(); else StartScan(); };
@@ -368,6 +371,8 @@ namespace IPFinder
             BackColor = Theme.Bg;
             appearance.Text = Theme.Dark ? "Dark" : "Light";
             appearance.Symbol = Theme.Dark ? "\uE708" : "\uE706";
+            appearance.AccessibleDescription = Theme.Dark ? "Switch to light mode" : "Switch to dark mode";
+            tips.SetToolTip(appearance, appearance.AccessibleDescription);
             title.ForeColor = filter.ForeColor = emptyTitle.ForeColor = Theme.Ink;
             subtitle.ForeColor = searchHint.ForeColor = magnifier.ForeColor = emptyHelp.ForeColor = count.ForeColor = connectHint.ForeColor = Theme.Muted;
             inspector.BackColor = detailsHost.BackColor = info.BackColor = results.BackColor = searchBox.BackColor = filter.BackColor = Theme.Card;
@@ -524,22 +529,6 @@ namespace IPFinder
                 }
                 catch (InvalidOperationException) { }   // the window closed before GitHub answered
             }) { IsBackground = true }.Start();
-        }
-
-        void ShowThemeMenu()
-        {
-            var menu = MenuRenderer.CreateMenu();
-            foreach (bool dark in new[] { true, false })
-            {
-                var item = new ToolStripMenuItem((dark == Theme.Dark ? "✓  " : "     ") + (dark ? "Dark" : "Light"));
-                item.Click += (s, e) => {
-                    bool saved = Theme.Save(dark);
-                    ApplyTheme();
-                    if (!saved) ShowToast("Couldn't save this appearance for next time.", true);
-                };
-                menu.Items.Add(item);
-            }
-            menu.Show(appearance, new Point(0, appearance.Height));
         }
 
         // ---------------------------------------------------------- adapters
