@@ -10,6 +10,8 @@
     <ApplicationIcon>app.ico</ApplicationIcon>
     <Deterministic>true</Deterministic>
     <LangVersion>latest</LangVersion>
+    <!-- The version in the .exe's Windows properties, read from Program.cs so there's one place to change. -->
+    <Version>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)\Program.cs')), '(?&lt;=Version = &quot;)[0-9.]+'))</Version>
   </PropertyGroup>
 
   <!-- The manufacturer lookup table is embedded in the .exe so nothing extra ships. -->

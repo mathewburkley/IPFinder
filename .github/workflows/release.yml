@@ -47,6 +47,12 @@ jobs:
         if: steps.info.outputs.exists == 'false'
         run: dotnet build -c Release
 
+      # A failed test stops here, so a broken version is never published.
+      - name: Test
+        if: steps.info.outputs.exists == 'false'
+        shell: cmd
+        run: powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\tests\Regression.ps1
+
       - name: Publish release
         if: steps.info.outputs.exists == 'false'
         env:
