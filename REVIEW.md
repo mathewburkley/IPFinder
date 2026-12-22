@@ -165,6 +165,10 @@ settings (`ipconfig /all`) first and compare them after each check.
 - Press **Stop blinking**, then try closing the window with **X** during a blink. The adapter is on both times.
 - Click **X** twice while the light is off. The window should finish stopping before it closes.
   Reopen IP Finder and check that the adapter is available and no backup still needs restoring.
+- End IP Finder in Task Manager while the light is off. The adapter should come back by itself. Reopen
+  IP Finder: it should say the network settings were restored.
+- Save any open work, then hold the power button to cut the laptop off while the light is off. The adapter
+  should be on after it starts again. Reopen IP Finder and check the settings.
 - Shut down normally during a blink. After Windows starts, check the adapter and the saved IP settings.
 - Repeat with a static IP, a second IP and a USB Ethernet adapter.
 
