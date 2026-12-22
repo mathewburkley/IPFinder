@@ -9,7 +9,7 @@ namespace IPFinder
     // The grid shows a filtered view of the scanner's snapshot. It never edits that snapshot.
     class DeviceGrid : DataGridView
     {
-        const int Model = 0, Ip = 1, Maker = 2, Mac = 3, Status = 4, Tick = 5;
+        const int Tick = 0, Ip = 1, Maker = 2, Model = 3, Mac = 4, Status = 5;
         // Current row key -> the key the tech actually ticked. If we guessed a MAC from an
         // IP-only row, keep checking that IP in case a second MAC turns up later.
         readonly Dictionary<string, string> ticked = new Dictionary<string, string>();
@@ -28,7 +28,7 @@ namespace IPFinder
         public DeviceGrid()
         {
             DoubleBuffered = true;
-            AccessibleName = "Discovered devices";
+            AccessibleName = "Discover devices";
             ReadOnly = true;
             AllowUserToAddRows = AllowUserToDeleteRows = AllowUserToResizeRows = false;
             MultiSelect = RowHeadersVisible = EnableHeadersVisualStyles = false;
@@ -39,18 +39,15 @@ namespace IPFinder
             ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
             ColumnHeadersHeight = Theme.S(36);
             AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
-            AddColumn("Model", 21, 108);
-            AddColumn("IP address", 21, 124);
-            AddColumn("Manufacturer", 17, 107);
-            AddColumn("MAC address", 23, 155);
-            AddColumn("Status", 21, 134);
-            // The tick box column is added last so the other column numbers stay the same,
-            // then moved to the left edge.
             Columns.Add(new DataGridViewTextBoxColumn {
                 HeaderText = "", Width = Theme.S(40), Resizable = DataGridViewTriState.False,
                 AutoSizeMode = DataGridViewAutoSizeColumnMode.None, SortMode = DataGridViewColumnSortMode.NotSortable
             });
-            Columns[Tick].DisplayIndex = 0;
+            AddColumn("IP address", 21, 124);
+            AddColumn("Manufacturer", 17, 107);
+            AddColumn("Model", 21, 108);
+            AddColumn("MAC address", 23, 155);
+            AddColumn("Status", 21, 134);
             Columns[Ip].DefaultCellStyle.Font = Columns[Mac].DefaultCellStyle.Font = Theme.F(10, monospace: true);
             Columns[Status].DefaultCellStyle.Padding = new Padding(Theme.S(21), 0, 0, 0);
             Columns[Status].DefaultCellStyle.Font = Theme.F(9);
@@ -95,7 +92,7 @@ namespace IPFinder
             bool maker = Width >= Theme.S(730), mac = Width >= Theme.S(590);
             if (Columns[Maker].Visible == maker && Columns[Mac].Visible == mac) return;
             updating = true;
-            if (CurrentCell != null) CurrentCell = Rows[CurrentCell.RowIndex].Cells[Model];
+            if (CurrentCell != null) CurrentCell = Rows[CurrentCell.RowIndex].Cells[Ip];
             Columns[Ip].MinimumWidth = Theme.S(mac ? 124 : 140);
             Columns[Maker].Visible = maker;
             Columns[Mac].Visible = mac;
@@ -235,7 +232,7 @@ namespace IPFinder
                     if (index == Rows.Count) { Rows.Add(); Rows[index].Height = RowHeight(); }
                     var row = Rows[index];
                     row.Tag = d;
-                    for (int col = Model; col <= Status; col++)
+                    for (int col = Ip; col <= Status; col++)
                     {
                         var value = ValueOf(d, col) ?? "—";
                         if ((string)row.Cells[col].Value != value) row.Cells[col].Value = value;
@@ -250,7 +247,7 @@ namespace IPFinder
                     ClearSelection();
                 }
                 else if (CurrentCell == null || CurrentCell.RowIndex != selected || !Rows[selected].Selected)
-                    CurrentCell = Rows[selected].Cells[Model];
+                    CurrentCell = Rows[selected].Cells[Ip];
                 Selected = selected < 0 ? null : (Device)Rows[selected].Tag;
             }
             finally { updating = false; }

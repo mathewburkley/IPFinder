@@ -70,7 +70,7 @@ namespace IPFinder
             switchMode = useSwitch;
             deviceTab.Style = useSwitch ? FlatButton.Kind.Tab : FlatButton.Kind.ActiveTab;
             switchTab.Style = useSwitch ? FlatButton.Kind.ActiveTab : FlatButton.Kind.Tab;
-            searchBox.Visible = scanStatus.Visible = results.Visible = inspector.Visible = scan.Visible = !useSwitch;
+            searchBox.Visible = export.Visible = scanStatus.Visible = results.Visible = inspector.Visible = scan.Visible = !useSwitch;
             card.Visible = find.Visible = useSwitch;
             toast.Visible = false;
             cableId = null;

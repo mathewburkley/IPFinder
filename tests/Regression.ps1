@@ -136,6 +136,9 @@ $grid = [Activator]::CreateInstance($app.GetType('IPFinder.DeviceGrid'))
 try {
     $toggle = $grid.GetType().GetMethod('ToggleTick', [Reflection.BindingFlags]'Instance,NonPublic')
     $grid.RefreshRows($list.Snapshot(), '')
+    $columns = $grid.Columns | Sort-Object DisplayIndex | ForEach-Object { $_.HeaderText }
+    Assert-Result (($columns -join '|') -eq '|IP address|Manufacturer|Model|MAC address|Status') 'IP is the first column after the checkbox'
+    Assert-Result ($grid.Rows[0].Cells[1].Value -eq '192.0.2.64' -and $grid.Selected.PrimaryIp -eq '192.0.2.64') 'First device remains selected after column reorder'
     $toggle.Invoke($grid, @($grid.Selected))
     $list.Observe($first, '192.0.2.64', 'arp')
     $list.Observe($second, '192.0.2.64', 'arp')
@@ -167,6 +170,10 @@ try {
     $toggle.Invoke($grid, @($grid.Selected))
     $grid.RefreshRows($later.Snapshot(), '')
     Assert-Result (!$grid.NeedsRetick -and $grid.ExportDevices()[0].Mac -eq $first) 'A deliberate MAC tick survives the same duplicate'
+    $later.Observe($router, '192.0.2.9', 'arp')
+    $grid.RefreshRows($later.Snapshot(), '')
+    $grid.GetType().GetMethod('SortOn', [Reflection.BindingFlags]'Instance,NonPublic').Invoke($grid, @(1))
+    Assert-Result ($grid.Rows[0].Cells[1].Value -eq '192.0.2.9' -and $grid.Selected.Mac -eq $first -and $grid.ExportDevices()[0].Mac -eq $first) 'IP sort keeps the selected device and its tick'
     $grid.RefreshRows((New-TestTable).Snapshot(), '')
     Assert-Result (!$grid.NeedsRetick -and !$grid.TickCount) 'A new scan clears tick history'
 }

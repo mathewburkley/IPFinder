@@ -261,14 +261,14 @@ namespace IPFinder
         readonly FlatButton update = new FlatButton("", FlatButton.Kind.Secondary, "\uE896") { Visible = false };
         readonly Label title = Caption(18, Theme.W.Bold), subtitle = Caption();
         readonly FlatButton adapter = new FlatButton("", FlatButton.Kind.Secondary, "\uE7F4") { Chevron = true, AccessibleName = "Wired adapter" };
-        readonly FlatButton scan = new FlatButton("Find device", FlatButton.Kind.Primary, "\uE72C");
+        readonly FlatButton scan = new FlatButton("Discover devices", FlatButton.Kind.Primary, "\uE72C");
         readonly Surface searchBox = new Surface(), results = new Surface(), inspector = new Surface();
         readonly TextBox filter = new TextBox { BorderStyle = BorderStyle.None, Font = Theme.F(10), AccessibleName = "Search devices" };
         readonly Label searchHint = Caption();
         readonly Label magnifier = new Label { Font = Theme.Icon, Text = "\uE721", TextAlign = ContentAlignment.MiddleCenter };
         readonly Label scanStatus = Caption(), count = Caption(), emptyTitle = Caption(13, Theme.W.Semibold), emptyHelp = Caption(10);
         readonly DeviceGrid grid = new DeviceGrid();
-        readonly FlatButton export = new FlatButton("Export all", FlatButton.Kind.Secondary, "\uEDE1") { Chevron = true, FontPt = 9f };
+        readonly FlatButton export = new FlatButton("Export", FlatButton.Kind.Secondary) { Chevron = true };
         readonly Panel detailsHost = new Panel { AutoScroll = true };
         readonly DeviceDetails info = new DeviceDetails();
         readonly FlatButton connect = new FlatButton("Connect & open web page", FlatButton.Kind.Primary, "\uE8A7");
@@ -307,14 +307,15 @@ namespace IPFinder
 
             SetupSwitch();
             Controls.AddRange(new Control[] { update, appearance, moreBtn, title, subtitle, adapter, scan,
-                searchBox, scanStatus, results, inspector, footer, toast });
+                searchBox, export, scanStatus, results, inspector, footer, toast });
             searchBox.Controls.AddRange(new Control[] { searchHint, filter, magnifier });
-            results.Controls.AddRange(new Control[] { emptyTitle, emptyHelp, grid, count, export });
+            results.Controls.AddRange(new Control[] { emptyTitle, emptyHelp, grid, count });
             inspector.Controls.AddRange(new Control[] { detailsHost, copyIp, connect, connectHint });
             detailsHost.Controls.Add(info);
             footer.Controls.AddRange(new Control[] { link, laptop, network, restore });
             scanStatus.TextAlign = network.TextAlign = ContentAlignment.MiddleRight;
             emptyTitle.TextAlign = emptyHelp.TextAlign = toast.TextAlign = ContentAlignment.MiddleCenter;
+            emptyHelp.TextChanged += (s, e) => PlaceEmptyMessage();
             toast.Visible = false;
             tips.SetToolTip(moreBtn, "More options");
             tips.SetToolTip(appearance, "Appearance");
@@ -392,6 +393,20 @@ namespace IPFinder
             detailsHost.ResumeLayout(true);
         }
 
+        void PlaceEmptyMessage()
+        {
+            int w = Math.Min(Theme.S(600), grid.Width - Theme.S(24));
+            int top = grid.Top + grid.ColumnHeadersHeight;
+            int room = grid.Bottom - top;
+            if (w <= 0 || room <= 0) return;
+            if (grid.Controls.OfType<HScrollBar>().Any(bar => bar.Visible)) room -= SystemInformation.HorizontalScrollBarHeight;
+            emptyHelp.Font = Theme.F(room < Theme.S(170) ? 9 : 10);
+            int textH = emptyHelp.GetPreferredSize(new Size(w, 0)).Height + Theme.S(3);
+            int titleH = Theme.S(32);
+            emptyTitle.SetBounds((results.Width - w) / 2, top + Math.Max(0, (room - titleH - textH) / 2), w, titleH);
+            emptyHelp.SetBounds(emptyTitle.Left, emptyTitle.Bottom, w, textH);
+        }
+
         void DoLayout()
         {
             if (WindowState == FormWindowState.Minimized || closing) return;
@@ -418,15 +433,18 @@ namespace IPFinder
             int side = Math.Max(Theme.S(286), Math.Min(Theme.S(370), w * 28 / 100));
             int right = switchMode ? w - pad : w - pad - side - gap;
             var command = switchMode ? find : scan;
-            command.SetBounds(right - Theme.S(126), top, Theme.S(126), Theme.S(38));
-            int aw = Math.Min(Theme.S(238), right - pad - Theme.S(146) - (compact ? 0 : Theme.S(290)));
+            int commandWidth = Theme.S(switchMode ? 126 : 164);
+            command.SetBounds(right - commandWidth, top, commandWidth, Theme.S(38));
+            int aw = Math.Min(Theme.S(compact ? 325 : 238), command.Left - pad - Theme.S(8));
             adapter.SetBounds(command.Left - Theme.S(8) - aw, top, aw, command.Height);
-            title.Visible = !compact;
-            subtitle.Visible = !compact && adapter.Left - pad > Theme.S(324);
-            title.SetBounds(pad, top - Theme.S(4), adapter.Left - pad - gap, Theme.S(35));
-            subtitle.SetBounds(pad, title.Bottom, title.Width, Theme.S(23));
-            int bodyTop = top + Theme.S(compact ? 48 : 69);
-            if (compact) adapter.SetBounds(pad, top, Math.Min(Theme.S(325), command.Left - gap - pad), command.Height);
+            title.Text = switchMode ? "Trace switch port" : "Discover devices";
+            subtitle.Text = switchMode ? "Identify the switch and port for the cable connected to your laptop." :
+                "Discover cameras, access controllers, and other network devices.";
+            title.Visible = subtitle.Visible = !compact;
+            title.SetBounds(pad, top - Theme.S(4), Math.Max(1, adapter.Left - pad - gap), Theme.S(35));
+            int subH = compact ? 0 : subtitle.GetPreferredSize(new Size(title.Width, 0)).Height;
+            subtitle.SetBounds(pad, title.Bottom, title.Width, Math.Max(Theme.S(23), subH));
+            int bodyTop = compact ? command.Bottom + gap : subtitle.Bottom + Theme.S(15);
 
             if (switchMode)
             {
@@ -436,24 +454,22 @@ namespace IPFinder
             else
             {
                 int leftWidth = right - pad;
-                int searchWidth = Math.Min(Theme.S(312), leftWidth - Theme.S(178));
+                int exportWidth = Math.Max(Theme.S(100), Gfx.Measure(export.Text, Theme.F(export.FontPt, Theme.W.Semibold)).Width + Theme.S(42));
+                int searchWidth = Math.Min(Theme.S(312), leftWidth - exportWidth - Theme.S(128));
                 searchBox.SetBounds(pad, bodyTop, searchWidth, Theme.S(36));
                 magnifier.SetBounds(Theme.S(4), Theme.S(2), Theme.S(30), searchBox.Height - Theme.S(4));
                 filter.SetBounds(magnifier.Right, (searchBox.Height - filter.Height) / 2, searchWidth - Theme.S(44), filter.Height);
                 searchHint.Bounds = filter.Bounds;
-                searchHint.Text = filter.Width > Theme.S(240) ? "Search IP, MAC, model or manufacturer" : "Search devices";
-                scanStatus.SetBounds(searchBox.Right + Theme.S(6), bodyTop, right - searchBox.Right - Theme.S(6), searchBox.Height);
+                searchHint.Text = filter.Width > Theme.S(248) ? "Search IP, MAC, model or manufacturer" :
+                    filter.Width >= Theme.S(100) ? "Search devices" : "Search";
+                export.SetBounds(searchBox.Right + Theme.S(8), bodyTop, exportWidth, searchBox.Height);
+                scanStatus.SetBounds(export.Right + Theme.S(6), bodyTop, right - export.Right - Theme.S(6), searchBox.Height);
                 int tableTop = searchBox.Bottom + Theme.S(10);
                 results.SetBounds(pad, tableTop, leftWidth, bottom - tableTop);
                 int inset = Theme.S(3);
-                int exportWidth = Theme.S(172);
-                export.SetBounds(leftWidth - Theme.S(8) - exportWidth, results.Height - Theme.S(35), exportWidth, Theme.S(30));
-                count.SetBounds(Theme.S(12), results.Height - Theme.S(36), export.Left - Theme.S(20), Theme.S(34));
+                count.SetBounds(Theme.S(12), results.Height - Theme.S(36), leftWidth - Theme.S(24), Theme.S(34));
                 grid.SetBounds(inset, inset, leftWidth - 2 * inset, count.Top - inset);
-                int middle = grid.Top + grid.ColumnHeadersHeight + (grid.Height - grid.ColumnHeadersHeight) / 2;
-                int helpWidth = Math.Min(Theme.S(480), leftWidth - Theme.S(40));
-                emptyTitle.SetBounds((leftWidth - helpWidth) / 2, middle - Theme.S(75), helpWidth, Theme.S(32));
-                emptyHelp.SetBounds(emptyTitle.Left, emptyTitle.Bottom, helpWidth, Theme.S(115));
+                PlaceEmptyMessage();
 
                 inspector.SetBounds(right + gap, top, side, bottom - top);
                 int x = Theme.S(compact ? 12 : 16), col = side - 2 * x;
@@ -588,7 +604,7 @@ namespace IPFinder
             });
             menu.Items.Add("Save as CSV file (Excel)…", null, (s, e) => BeginInvoke(new Action(() => SaveDeviceList(true))));
             menu.Items.Add("Save as text file (Notepad)…", null, (s, e) => BeginInvoke(new Action(() => SaveDeviceList(false))));
-            menu.Show(export, new Point(0, 0), ToolStripDropDownDirection.AboveRight);
+            menu.Show(export, new Point(0, export.Height), ToolStripDropDownDirection.BelowRight);
         }
 
         // A heading row, then one row per device in IP order, for as-builts and service tickets.
@@ -838,7 +854,7 @@ namespace IPFinder
         {
             bool running = state == ScanState.Scanning || state == ScanState.Stopping;
             var elapsed = TimeSpan.FromSeconds(Math.Max(0, U.NowSec() - scanStart));
-            scan.Text = running ? "Stop" : state == ScanState.Idle ? "Find device" : "Scan again";
+            scan.Text = running ? "Stop" : state == ScanState.Idle ? "Discover devices" : "Scan again";
             scan.Symbol = running ? "\uE71A" : "\uE72C";
             scan.Style = running ? FlatButton.Kind.Secondary : FlatButton.Kind.Primary;
             scan.Enabled = !busyConnecting && state != ScanState.Stopping;
@@ -846,7 +862,8 @@ namespace IPFinder
             scanStatus.Text = state == ScanState.Idle ? "Ready" : state == ScanState.Stopping ? "Stopping…" :
                 running ? "Scanning   " + elapsed.ToString(@"m\:ss") : "●   Scan finished";
             int ticks = grid.TickCount;
-            export.Text = grid.NeedsRetick ? "Review ticks" : ticks == 0 ? "Export all" : "Export " + DeviceCount(ticks);
+            string caption = grid.NeedsRetick ? "Review ticks" : ticks == 0 ? "Export" : "Export " + DeviceCount(ticks);
+            if (export.Text != caption) { export.Text = caption; DoLayout(); }
             export.Enabled = snapshot.Count > 0;
             string total = DeviceCount(snapshot.Count);
             count.Text = filter.Text.Trim().Length == 0 ? total + " found" : grid.Rows.Count + " of " + total + " shown";
@@ -875,10 +892,10 @@ namespace IPFinder
             }
             else
             {
-                emptyTitle.Text = "Plug into the device";
-                emptyHelp.Text = "1. Plug in the device. Use an injector for PoE.\n\n" +
-                                 "2. Choose an adapter and press Find device.\n\n" +
-                                 "3. Still waiting after 20 seconds? Power-cycle the device or reconnect its cable.";
+                emptyTitle.Text = "Device discovery";
+                emptyHelp.Text = "1. Connect your laptop to the device via Ethernet. Provide PoE power if required.\n\n" +
+                                 "2. Select your network adapter and click Discover devices.\n\n" +
+                                 "3. If no device is detected, verify power and network connectivity.";
             }
         }
 
@@ -890,9 +907,6 @@ namespace IPFinder
             if (adapter.Text != port) { adapter.Text = port; tips.SetToolTip(adapter, port); }
             adapter.Enabled = adapters.Count > 0 && !busyConnecting && !blinking && search == null &&
                               !scanner.Running && state != ScanState.Scanning && state != ScanState.Stopping;
-            title.Text = switchMode ? "Trace switch port" : "Discovered devices";
-            subtitle.Text = switchMode ? "Identify the switch and port for the cable connected to your laptop." :
-                "Find cameras, panels, and controllers on Ethernet.";
             if (switchMode) UpdateSwitch(cur);
             else { UpdateActions(); UpdateResults(); info.Invalidate(); }
             bool up = cur != null && cur.Up;
