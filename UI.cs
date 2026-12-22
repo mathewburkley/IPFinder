@@ -744,6 +744,7 @@ namespace IPFinder
             snapshot = new List<Device>();
             filter.Clear();
             grid.RefreshRows(snapshot, "");
+            table.Listening = true;
             scanner.Start(a);
             scanStart = U.NowSec();
             state = ScanState.Scanning;
@@ -763,6 +764,7 @@ namespace IPFinder
         {
             if (state != ScanState.Scanning) return;
             scanner.Stop();
+            table.Listening = false;
             state = ScanState.Stopping;
             UpdateAll();
         }

@@ -494,6 +494,9 @@ namespace IPFinder
         readonly Dictionary<string, Device> d = new Dictionary<string, Device>();
         public readonly HashSet<string> OwnMacs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public readonly HashSet<string> OwnIps = new HashSet<string>();
+        // False once a scan stops. Every device looks quiet when nobody is listening, so silence
+        // only counts as a sign of an IP change during a scan.
+        public volatile bool Listening = true;
         int version;
 
         public void Clear() { lock (L) { d.Clear(); version++; } }
@@ -701,8 +704,9 @@ namespace IPFinder
             lock (L)
             {
                 double now = U.NowSec();
-                foreach (var device in d.Values)
-                    if (device.FollowIfQuiet(now)) version++;
+                if (Listening)
+                    foreach (var device in d.Values)
+                        if (device.FollowIfQuiet(now)) version++;
                 if (lastVersion == version) return null;
                 lastVersion = version;
                 list = d.Values.OrderBy(v => v.First).Select(v => v.Clone()).ToList();

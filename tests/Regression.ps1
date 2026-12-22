@@ -57,6 +57,11 @@ $proxy.Observe($second, '198.51.100.7', 'arpscan')
 $proxyFirst = New-TestTable
 1..30 | ForEach-Object { $proxyFirst.Observe($router, "198.51.100.$_", 'arpreply') }
 $proxyFirst.Observe($router, '192.0.2.1', 'ip')
+# The scan stops just after a packet from a camera's second address.
+$stopped = New-TestTable
+$stopped.Observe($first, '192.0.2.10', 'arp')
+$stopped.Observe($first, '192.0.2.11', 'ip')
+$stopped.Listening = $false
 [int]$version = -1
 $before = $bench.SnapshotIfChanged([ref]$version)
 Assert-Result ($before[0].PrimaryIp -eq '192.0.2.10') 'Wait while old address is active'
@@ -70,6 +75,7 @@ $analyzer::Frame($forwarded, $switch, $null)
 $device = $switch.Snapshot()[0]
 Assert-Result ($device.PrimaryIp -eq '192.0.2.1' -and !$device.OtherIps.Count) 'Quiet router keeps its address'
 
+Assert-Result ($stopped.Snapshot()[0].PrimaryIp -eq '192.0.2.10') 'Main IP stays put after the scan stops'
 foreach ($t in $proxy, $proxyFirst) {
     $device = $t.Snapshot() | Where-Object { $_.Mac -eq $router }
     Assert-Result ($device.PrimaryIp -eq '192.0.2.1' -and !$device.OtherIps.Count) 'Proxy ARP answers do not become router addresses'
