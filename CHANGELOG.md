@@ -3,6 +3,11 @@
 What changed in each version of IP Finder. Newest first.
 Download the latest version: https://github.com/mathewburkley/IPFinder/releases/latest
 
+## 2.14 (2026-12-21)
+
+### Fixed
+- A camera with both a normal IP and a 169.254 address shows the normal IP as its main address again, even if it answers discovery from the 169.254 one.
+
 ## 2.13 (2026-12-21)
 
 ### Changed
