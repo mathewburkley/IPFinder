@@ -9,9 +9,8 @@ namespace IPFinder
 {
     partial class MainForm
     {
-        // Segoe MDL2 Assets has matching outlines for search and three connected nodes.
         readonly FlatButton deviceTab = new FlatButton("Device Discovery", FlatButton.Kind.ActiveTab, "\uE721");
-        readonly FlatButton switchTab = new FlatButton("Port Locator", FlatButton.Kind.Tab, "\uF003");
+        readonly FlatButton switchTab = new FlatButton("Port Locator", FlatButton.Kind.Tab) { DrawIcon = Gfx.NetworkIcon };
         readonly Panel card = new Panel { Visible = false };
         readonly Surface portPanel = new Surface(), announcement = new Surface(), activity = new Surface();
         readonly Label heading = Caption(11, Theme.W.Semibold), hint = Caption(10.5f);

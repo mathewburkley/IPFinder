@@ -143,6 +143,32 @@ namespace IPFinder
         public static void StrokeRound(Graphics g, Color c, RectangleF r, float rad, float w = 1) { using (var p = Round(r, rad)) using (var pen = new Pen(c, w)) g.DrawPath(pen, p); }
         public static void Dot(Graphics g, Color c, float cx, float cy, float d) { using (var b = new SolidBrush(c)) g.FillEllipse(b, cx - d / 2, cy - d / 2, d, d); }
 
+        // Lucide Network (https://lucide.dev/icons/network). Keep the SVG's 24 x 24
+        // coordinates and scale the drawing to the tab. See Lucide-LICENSE.txt.
+        public static void NetworkIcon(Graphics g, Color color, Rectangle bounds)
+        {
+            var state = g.Save();
+            float size = Theme.S(16);
+            g.TranslateTransform(bounds.X + (bounds.Width - size) / 2, bounds.Y + (bounds.Height - size) / 2);
+            g.ScaleTransform(size / 24, size / 24);
+
+            StrokeRound(g, color, new Rectangle(9, 2, 6, 6), 1, 2);
+            StrokeRound(g, color, new Rectangle(2, 16, 6, 6), 1, 2);
+            StrokeRound(g, color, new Rectangle(16, 16, 6, 6), 1, 2);
+            using (var pen = new Pen(color, 2) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            using (var branch = new GraphicsPath())
+            {
+                branch.AddLine(5, 16, 5, 13);
+                branch.AddArc(5, 12, 2, 2, 180, 90);
+                branch.AddLine(6, 12, 18, 12);
+                branch.AddArc(17, 12, 2, 2, 270, 90);
+                branch.AddLine(19, 13, 19, 16);
+                g.DrawPath(pen, branch);
+                g.DrawLine(pen, 12, 8, 12, 12);
+            }
+            g.Restore(state);
+        }
+
     }
 
     // Use the Windows button's keyboard, focus and click behaviour with our own colours.
@@ -153,6 +179,7 @@ namespace IPFinder
         public Kind Style { get => style; set { if (style != value) { style = value; Invalidate(); } } }
         public float FontPt = 9.5f;
         public string Symbol;
+        public Action<Graphics, Color, Rectangle> DrawIcon;
         public bool Chevron;
 
         public FlatButton(string text, Kind kind, string symbol = null)
@@ -187,10 +214,12 @@ namespace IPFinder
             if (Style == Kind.ActiveTab)
                 using (var b = new SolidBrush(Theme.Accent)) g.FillRectangle(b, 0, Height - Theme.S(2), Width, Theme.S(2));
             var f = Theme.F(FontPt, Theme.W.Semibold);
-            int gap = Theme.S(22), lead = Symbol == null ? 0 : gap, tail = Chevron ? gap : 0;
+            int gap = Theme.S(22), lead = Symbol != null || DrawIcon != null ? gap : 0, tail = Chevron ? gap : 0;
             int w = Math.Min(Width - Theme.S(12), Gfx.Measure(Text, f).Width + lead + tail);
             int x = (Width - w) / 2;
-            if (Symbol != null) Gfx.TextCenter(g, Symbol, tab ? Theme.TabIcon : Theme.Icon, fg, new Rectangle(x, 0, lead, Height));
+            var icon = new Rectangle(x, 0, lead, Height);
+            if (DrawIcon != null) DrawIcon(g, fg, icon);
+            else if (Symbol != null) Gfx.TextCenter(g, Symbol, tab ? Theme.TabIcon : Theme.Icon, fg, icon);
             if (Chevron) Gfx.TextCenter(g, "\uE70D", Theme.Icon, fg, new Rectangle(x + w - tail, 0, tail, Height));
             Gfx.TextCenter(g, Text, f, fg, new Rectangle(x + lead, 0, Math.Max(1, w - lead - tail), Height));
             if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(g, Rectangle.Inflate(ClientRectangle, -4, -4), fg, Parent.BackColor);

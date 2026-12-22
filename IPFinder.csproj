@@ -23,6 +23,8 @@
     <EmbeddedResource Include="CHANGELOG.md">
       <LogicalName>CHANGELOG.md</LogicalName>
     </EmbeddedResource>
+    <!-- Keep the Port Locator icon's licence with the single-file download. -->
+    <EmbeddedResource Include="Lucide-LICENSE.txt" />
   </ItemGroup>
 
 </Project>
