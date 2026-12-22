@@ -271,8 +271,11 @@ namespace IPFinder
         readonly FlatButton export = new FlatButton("Export", FlatButton.Kind.Secondary) { Chevron = true };
         readonly Panel detailsHost = new Panel { AutoScroll = true };
         readonly DeviceDetails info = new DeviceDetails();
-        readonly FlatButton connect = new FlatButton("Connect & open web page", FlatButton.Kind.Primary, "\uE8A7");
-        readonly FlatButton copyIp = new FlatButton("Copy IP", FlatButton.Kind.Secondary, "\uE8C8");
+        const string ConnectLabel = "Connect & open web interface";
+        const string ConnectNote = "Connecting to a device may temporarily change your local IP address. " +
+                                   "Select Restore or close IP Finder to revert your network settings.";
+        readonly FlatButton connect = new FlatButton(ConnectLabel, FlatButton.Kind.Primary, "\uE8A7");
+        readonly FlatButton copyIp = new FlatButton("Copy IP address", FlatButton.Kind.Secondary, "\uE8C8");
         readonly Label connectHint = Caption(9);
         readonly Panel footer = new Panel();
         readonly Label link = Caption(9), laptop = Caption(9), network = Caption(9);
@@ -473,7 +476,8 @@ namespace IPFinder
 
                 inspector.SetBounds(right + gap, top, side, bottom - top);
                 int x = Theme.S(compact ? 12 : 16), col = side - 2 * x;
-                connectHint.SetBounds(x, inspector.Height - x - Theme.S(44), col, Theme.S(44));
+                int noteH = Gfx.WrapHeight(ConnectNote, connectHint.Font, col - Theme.S(10)) + Theme.S(10);
+                connectHint.SetBounds(x, inspector.Height - x - noteH, col, noteH);
                 connect.SetBounds(x, connectHint.Top - Theme.S(43), col, Theme.S(39));
                 copyIp.SetBounds(x, connect.Top - Theme.S(42), col, Theme.S(36));
                 detailsHost.SetBounds(x, x, col, copyIp.Top - x - Theme.S(8));
@@ -842,12 +846,12 @@ namespace IPFinder
             copyIp.Enabled = hasIp;
             connect.Enabled = hasIp && !d.UsesLaptopIp && !busyConnecting && Current != null && !wrongPort;
             connect.Text = busyConnecting ? "Setting up laptop…" :
-                d != null && d.Key == connectedKey ? "Open web page again" : "Connect & open web page";
+                d != null && d.Key == connectedKey ? "Open web interface again" : ConnectLabel;
             connectHint.Text = wrongPort ? "Scan again on this adapter before connecting." :
                 hasIp && d.UsesLaptopIp ? "Your laptop already uses this IP, often on Wi-Fi. Turn Wi-Fi off or change the laptop’s IP first." :
                 hasIp && d.SameIpAs.Count > 0 ? "Another device uses this IP too. Unplug one first, or Connect may reach the wrong device." :
                 d != null && !hasIp && d.Dhcp ? "Waiting for DHCP. Connect the device to a DHCP network or use its maker’s tool to set an IP." :
-                "Connect may change your laptop IP. Use Restore or close IP Finder to undo it.";
+                ConnectNote;
         }
 
         void UpdateResults()

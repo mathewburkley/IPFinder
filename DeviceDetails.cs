@@ -6,7 +6,7 @@ using System.Windows.Forms;
 
 namespace IPFinder
 {
-    // The middle of the inspector scrolls independently of Copy IP and Connect.
+    // The middle of the inspector scrolls independently of Copy IP address and Connect.
     class DeviceDetails : Control
     {
         readonly FlatButton copyUser = new FlatButton("Copy", FlatButton.Kind.Secondary) { FontPt = 8.5f };
@@ -81,7 +81,7 @@ namespace IPFinder
         {
             get
             {
-                if (device == null) return "Select a device in the table to see its details. The first device found is selected automatically.";
+                if (device == null) return "Select a discovered device to view its network information and connection options.";
                 if (login == null) return "No default login listed.";
                 return login.Note ?? "";
             }
@@ -121,7 +121,7 @@ namespace IPFinder
             g.Clear(Theme.Card);
             var right = TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis;
             var line = new Rectangle(0, 0, Width, Theme.S(22));
-            Gfx.Text(g, "Selected device", Theme.F(10.5f, Theme.W.Semibold), Theme.Muted, line);
+            Gfx.Text(g, "Device details", Theme.F(10.5f, Theme.W.Semibold), Theme.Muted, line);
             if (device != null)
             {
                 bool live = (DateTime.Now - device.Last).TotalSeconds < 20;
@@ -131,8 +131,8 @@ namespace IPFinder
 
             var box = new Rectangle(0, Theme.S(32), Width, Theme.S(65));
             Gfx.FillRound(g, Theme.Selection, box, Theme.S(6));
-            Gfx.Text(g, "DEVICE IP ADDRESS", Theme.F(8, Theme.W.Semibold), Theme.Muted,
-                new Rectangle(Theme.S(12), Theme.S(40), Width, Theme.S(16)));
+            Gfx.Text(g, "IP address", Theme.F(9, Theme.W.Semibold), Theme.Muted,
+                new Rectangle(Theme.S(12), Theme.S(38), Width - Theme.S(24), Theme.S(18)));
             var ip = device?.PrimaryIp;
             string label = device == null ? "No device selected" : ip ?? DeviceGrid.StatusOf(device);
             Gfx.Text(g, label, ip == null ? Theme.F(13, Theme.W.Semibold) : Theme.F(18, monospace: true),
