@@ -1004,7 +1004,7 @@ namespace IPFinder
                         // Reuse an existing on-link address (including link-local 169.254.x.x/16 for a link-local device).
                         bool sameNet = NetConfig.AlreadyReachable(ip, deviceMask == null ? null : mask, cur);
                         bool overlapsOther = false;
-                        if (cur.Wifi)
+                        if (a.Wifi)   // from the adapter list: a fresh copy can't tell Hyper-V's Wi-Fi from Ethernet
                         {
                             if (!cur.OnLink(U.IpToUint(ip))) throw new Exception(WifiConnectNote);
                             sameNet = true;

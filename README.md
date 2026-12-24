@@ -30,6 +30,8 @@ end of a cable. Discovery leaves the laptop's IP address alone.
 ### Searching over Wi-Fi
 
 - IP Finder never picks Wi-Fi by itself. Choose it from the adapter list.
+- If Hyper-V shares the laptop's Wi-Fi with virtual machines, it appears as **Wi-Fi (Hyper-V)**, but only
+  after you join a network.
 - It checks every address on the network your laptop joined. On a network larger than
   255.255.252.0, it checks the 1,022 addresses around your laptop.
 - Everything on the network can appear, including phones and laptops.

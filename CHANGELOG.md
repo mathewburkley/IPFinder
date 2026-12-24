@@ -3,6 +3,11 @@
 What changed in each version of IP Finder. Newest first.
 Download the latest version: https://github.com/mathewburkley/IPFinder/releases/latest
 
+## 2.18 (2026-12-24)
+
+### Fixed
+- Wi-Fi now appears in the adapter list on laptops where Hyper-V has taken over the Wi-Fi card. It shows as "Wi-Fi (Hyper-V)" once the laptop has joined a network.
+
 ## 2.17 (2026-12-24)
 
 ### Added

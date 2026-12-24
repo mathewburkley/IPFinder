@@ -258,6 +258,28 @@ $hosts = @(Get-Hosts '10.20.30.45' '255.255.0.0')
 Assert-Result ($hosts.Count -eq 1022 -and $hosts[0] -eq '10.20.28.1' -and $hosts[1021] -eq '10.20.31.254') 'A large Wi-Fi network is cut down around the laptop'
 Assert-Result (@(Get-Hosts '192.0.2.77' '255.255.255.255').Count -eq 0 -and @(Get-Hosts $null $null).Count -eq 0) 'No Wi-Fi addresses to scan without a network'
 
+# Hyper-V can take over the Wi-Fi card. Uses the adapter list from a real laptop where that happened.
+$info = $app.GetType('IPFinder.AdapterInfo')
+$laptop = @(
+    @('Ethernet', 'Intel(R) Ethernet Connection (4) I219-LM', 'Ethernet', $false, $false, 'real'),
+    @('Ethernet 4', 'Lenovo USB Ethernet', 'Ethernet', $false, $false, 'real'),
+    @('vEthernet (Private Switch)', 'Hyper-V Virtual Ethernet Adapter #2', 'Ethernet', $true, $false, ''),
+    @('Ethernet 3', 'VirtualBox Host-Only Ethernet Adapter', 'Ethernet', $true, $false, ''),
+    @('vEthernet (External Virtual Switch)', 'Hyper-V Virtual Ethernet Adapter #3', 'Ethernet', $true, $true, 'wifi'),
+    @('Local Area Connection* 1', 'Microsoft Wi-Fi Direct Virtual Adapter', 'Wireless80211', $false, $false, ''),
+    @('vEthernet (Default Switch)', 'Hyper-V Virtual Ethernet Adapter', 'Ethernet', $true, $false, ''),
+    @('Wi-Fi', 'Intel(R) Wireless-AC 9560 160MHz', 'Wireless80211', $true, $true, 'real'))
+foreach ($row in $laptop) {
+    $a = [Activator]::CreateInstance($info)
+    $a.Name = $row[0]; $a.Description = $row[1]; $a.Up = $row[3]
+    if ($row[4]) { $a.Gateways.Add('192.0.2.1') }
+    $kind = if ($info::CarriesWifi($a, $true)) { 'wifi' } elseif ($info::IsRealCard($a, [Net.NetworkInformation.NetworkInterfaceType]$row[2])) { 'real' } else { '' }
+    Assert-Result ($kind -eq $row[5]) "Adapter list: $($row[0]) is '$kind'"
+    Assert-Result (!$info::CarriesWifi($a, $false)) "Without a taken-over Wi-Fi card, $($row[0]) isn't treated as shared Wi-Fi"
+}
+Assert-Result ($info::WifiTakenOver([string[]]@('{b}'), [string[]]@('{A}'))) 'A Wi-Fi card missing from the adapter list was taken over'
+Assert-Result (!$info::WifiTakenOver([string[]]@('{a}'), [string[]]@('{A}')) -and !$info::WifiTakenOver([string[]]@(), [string[]]@('{A}'))) 'A listed Wi-Fi card, or none at all, was not taken over'
+
 # The backup must describe the original settings, and Restore must recognise them.
 function New-Adapter([bool]$dhcp, [string[]]$ips, [string[]]$gateways) {
     $a = [Activator]::CreateInstance($app.GetType('IPFinder.AdapterInfo'))

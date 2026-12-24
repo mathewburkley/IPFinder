@@ -157,6 +157,13 @@ The offline tests can't change a real adapter, so check these by hand before rel
 - Give a device the same IP as the laptop's Wi-Fi. It should show **Duplicate IP** with Connect
   disabled. Turn Wi-Fi off: the warning clears within a few seconds.
 
+## 2.18 checks (Wi-Fi shared by Hyper-V)
+
+- On a laptop with a Hyper-V external switch on its Wi-Fi card, join a network. **Wi-Fi (Hyper-V)** should be
+  in the adapter list once, with no other vEthernet adapters. Scan, then Connect: `ipconfig /all` shouldn't change.
+- On a laptop where Hyper-V hasn't taken the Wi-Fi card, the normal **Wi-Fi** entry should be listed.
+- Not handled yet: an Ethernet port taken over by Hyper-V is still left out of the list.
+
 ## 2.17 checks (Wi-Fi)
 
 - In demo mode, Ethernet is selected at start. Choose **Wi-Fi** and scan: the status bar says **Wi-Fi connected**.

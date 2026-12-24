@@ -1218,19 +1218,42 @@ namespace IPFinder
             return a;
         }
 
-        // The laptop's real Ethernet and Wi-Fi adapters, Ethernet first.
+        // Hyper-V can take over the Wi-Fi card to share it with virtual machines. Windows then leaves the card
+        // out of its adapter list, and the laptop's connection moves to a "vEthernet" adapter instead.
+        // The Wi-Fi service still knows the card, so a card that only it lists has been taken over.
+        public static bool WifiTakenOver(IEnumerable<string> wifiCards, IEnumerable<string> listed)
+        {
+            return wifiCards.Except(listed, StringComparer.OrdinalIgnoreCase).Any();
+        }
+
+        // Hyper-V also makes private adapters that lead nowhere. Only a real network gives one a gateway.
+        public static bool CarriesWifi(AdapterInfo a, bool wifiTakenOver)
+        {
+            return wifiTakenOver && a.Up && a.Gateways.Count > 0 && a.Description.StartsWith("Hyper-V Virtual Ethernet", StringComparison.OrdinalIgnoreCase);
+        }
+
+        // Is this a real Ethernet or Wi-Fi card, not a VPN or another virtual adapter?
+        public static bool IsRealCard(AdapterInfo a, NetworkInterfaceType type)
+        {
+            if (!IsWiredType(type) && type != NetworkInterfaceType.Wireless80211) return false;
+            var desc = (a.Description + " " + a.Name).ToLowerInvariant();
+            return !Skip.Any(s => desc.Contains(s)) && !a.Name.StartsWith("vEthernet", StringComparison.OrdinalIgnoreCase);
+        }
+
+        // The laptop's Ethernet and Wi-Fi adapters, Ethernet first.
         public static List<AdapterInfo> ListAdapters()
         {
             var list = new List<AdapterInfo>();
             try
             {
-                foreach (var n in NetworkInterface.GetAllNetworkInterfaces())
+                var all = NetworkInterface.GetAllNetworkInterfaces();
+                bool takenOver = WifiTakenOver(WifiCards.Ids(), all.Select(n => n.Id));
+                foreach (var n in all)
                 {
-                    if (!IsWiredType(n.NetworkInterfaceType) && n.NetworkInterfaceType != NetworkInterfaceType.Wireless80211) continue;
-                    var desc = (n.Description + " " + n.Name).ToLowerInvariant();
-                    if (Skip.Any(s => desc.Contains(s)) || n.Name.StartsWith("vEthernet", StringComparison.OrdinalIgnoreCase)) continue;
                     var a = From(n);
                     if (a.Mac.Length != 17 || a.Mac == "00:00:00:00:00:00") continue;
+                    if (CarriesWifi(a, takenOver)) { a.Wifi = true; a.Name = "Wi-Fi (Hyper-V)"; }
+                    else if (!IsRealCard(a, n.NetworkInterfaceType)) continue;
                     list.Add(a);
                 }
             }
@@ -1289,6 +1312,39 @@ namespace IPFinder
             }
             catch { }
             return res;
+        }
+    }
+
+    // ------------------------------------------------------------------ Wi-Fi cards, from Windows' own Wi-Fi service
+    static class WifiCards
+    {
+        [DllImport("wlanapi.dll")] static extern int WlanOpenHandle(int version, IntPtr reserved, out int negotiated, out IntPtr handle);
+        [DllImport("wlanapi.dll")] static extern int WlanEnumInterfaces(IntPtr handle, IntPtr reserved, out IntPtr list);
+        [DllImport("wlanapi.dll")] static extern void WlanFreeMemory(IntPtr memory);
+        [DllImport("wlanapi.dll")] static extern int WlanCloseHandle(IntPtr handle, IntPtr reserved);
+
+        // The ID of every Wi-Fi card, written like AdapterInfo.Id. Empty if the laptop has no Wi-Fi.
+        public static List<string> Ids()
+        {
+            var ids = new List<string>();
+            IntPtr handle = IntPtr.Zero, list = IntPtr.Zero;
+            try
+            {
+                int version;
+                if (WlanOpenHandle(2, IntPtr.Zero, out version, out handle) != 0) return ids;
+                if (WlanEnumInterfaces(handle, IntPtr.Zero, out list) != 0) return ids;
+                // The reply is a count, 4 unused bytes, then 532 bytes per card: its ID (16), description (512) and state (4).
+                int count = Marshal.ReadInt32(list);
+                for (int i = 0; i < count; i++)
+                    ids.Add(((Guid)Marshal.PtrToStructure(IntPtr.Add(list, 8 + i * 532), typeof(Guid))).ToString("B"));
+            }
+            catch (Exception ex) { Log.Write("Wi-Fi cards: " + ex.Message); }
+            finally
+            {
+                if (list != IntPtr.Zero) WlanFreeMemory(list);
+                if (handle != IntPtr.Zero) WlanCloseHandle(handle, IntPtr.Zero);
+            }
+            return ids;
         }
     }
 
@@ -1766,7 +1822,8 @@ namespace IPFinder
 
                 // On Wi-Fi, ask every address on the network the laptop has joined. That needs no temporary
                 // routes, so the laptop's normal Wi-Fi traffic isn't disturbed.
-                if (cur.Wifi) targets.AddRange(cur.NetworkHosts());
+                // (ad is the adapter the tech picked. cur is a fresh copy that can't tell Hyper-V's Wi-Fi from Ethernet.)
+                if (ad.Wifi) targets.AddRange(cur.NetworkHosts());
                 else foreach (var cidr in new[] { "192.168.0.0/24", "192.168.1.0/24" })
                 {
                     if (stop) break;
@@ -1777,7 +1834,7 @@ namespace IPFinder
                 }
                 foreach (var ip in KnownDefaults)
                 {
-                    if (stop || cur.Wifi) break;
+                    if (stop || ad.Wifi) break;
                     if (targets.Contains(ip) || otherGw.Contains(ip) || t.IsOwnIp(ip)) continue;
                     uint v = U.IpToUint(ip);
                     if (!onOurLink(v) && Routes.Add(ip + "/32", idx)) routes.Add(ip + "/32");
