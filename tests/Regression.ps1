@@ -358,6 +358,11 @@ try {
     # Wi-Fi is only used when the tech picks it. Connect then works on the Wi-Fi's own range and nowhere else.
     $chosen = $form.GetField('selectedAdapterId', $instance)
     Assert-Result ($chosen.GetValue($window) -eq 'demo') 'Ethernet is chosen automatically, never Wi-Fi'
+    $form.GetMethod('SelectMode', $instance).Invoke($window, @($false))
+    $chosen.SetValue($window, 'missing-wifi')
+    $form.GetMethod('StartScan', $instance).Invoke($window, $null)
+    Assert-Result ($chosen.GetValue($window) -eq 'missing-wifi' -and !$form.GetField('scanner', $instance).GetValue($window).Running) 'Losing the selected adapter never starts a scan on another port'
+    $form.GetMethod('SelectMode', $instance).Invoke($window, @($true))
     $chosen.SetValue($window, 'demo-wifi')
     $form.GetMethod('UpdateAll', $instance).Invoke($window, $null)
     Assert-Result ($form.GetField('heading', $instance).GetValue($window).Text -eq 'Port Locator needs a cable') 'Port Locator asks for a cable on Wi-Fi'

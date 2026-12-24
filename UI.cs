@@ -684,10 +684,9 @@ namespace IPFinder
         void RefreshAdapters()
         {
             adapters = demo ? DemoScanner.FakeAdapters() : AdapterInfo.ListAdapters();
-            // A restart can briefly remove the selected adapter. Show the link drop without
-            // choosing a different adapter for the rest of Blink.
-            // Wi-Fi is never chosen automatically: the tech picks it from the menu.
-            if (!blinking && (selectedAdapterId == null || !adapters.Any(a => a.Id == selectedAdapterId)))
+            // Pick Ethernet only at startup (or when the first USB adapter arrives).
+            // Keep a missing adapter's ID so a refresh can never silently switch ports.
+            if (!blinking && selectedAdapterId == null)
                 selectedAdapterId = adapters.FirstOrDefault(a => !a.Wifi)?.Id;
             lastAdapter = U.NowSec();
         }
@@ -904,7 +903,13 @@ namespace IPFinder
             if (busyConnecting || switchMode || state == ScanState.Scanning || state == ScanState.Stopping) return;
             RefreshAdapters();
             var a = Current;
-            if (a == null) { ShowToast("No Ethernet port found. Plug in a USB Ethernet adapter, or choose Wi-Fi from the adapter list.", true); return; }
+            if (a == null)
+            {
+                UpdateAll();
+                ShowToast(selectedAdapterId == null ? "Choose an adapter or plug in a USB Ethernet adapter." :
+                    "The selected adapter is missing. Reconnect it or choose an adapter before scanning.", true);
+                return;
+            }
             if (a.Wifi && !a.Up) { ShowToast("Join the site's Wi-Fi network in Windows first, then scan.", true); return; }
             if (demo) table.SetOwn(new[] { a.Mac }, new string[0]); else RefreshOwnAddresses();
             table.Clear();
