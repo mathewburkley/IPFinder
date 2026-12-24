@@ -380,7 +380,8 @@ namespace IPFinder
         public bool Dhcp;
         public string Mask, Gateway;   // only when the device reported its own settings (e.g. Hikvision/Dahua discovery)
         public string Location;        // its UPnP description page, from its UPnP announcement
-        public string ReplyId;         // identity from a direct discovery reply, used only by the live table
+        // The same camera can use different IDs for ONVIF and UPnP. Only needed in the live table.
+        public readonly Dictionary<string, string> ReplyIds = new Dictionary<string, string>();
         public List<string> SameIpAs = new List<string>();   // MACs of other devices with the same main IP (filled by Snapshot)
         public bool UsesLaptopIp;      // one of the laptop's own adapters has this IP too (filled by Snapshot)
         public DateTime First, Last;
@@ -702,7 +703,8 @@ namespace IPFinder
                 var x = Get(mac);
                 bool gateway = link.Gateways.Contains(x.PrimaryIp);
                 bool local = link.OnLink(U.IpToUint(ip)) && !link.Gateways.Contains(ip) && !gateway;
-                bool follows = local && id != null && x.ReplyId == id && x.PrimaryIp != null && link.OnLink(U.IpToUint(x.PrimaryIp)) &&
+                bool follows = local && id != null && x.ReplyIds.TryGetValue(method, out var previous) && previous == id &&
+                               x.PrimaryIp != null && link.OnLink(U.IpToUint(x.PrimaryIp)) &&
                                !d.Values.Any(other => other.Mac != null && other != x && other.PrimaryIp == ip);
                 if (!follows && !gateway) AddIp(x, ip, "arpreply");
                 if (!follows && x.PrimaryIp != ip)
@@ -713,7 +715,7 @@ namespace IPFinder
                 }
                 if (local && id != null)
                 {
-                    x.ReplyId = id;
+                    x.ReplyIds[method] = id;
                     AddIp(x, ip, "ip");   // the normal ten-second rule handles a new source address
                 }
                 x.Methods.Add("arp");

@@ -102,8 +102,9 @@ Assert-Result ($id -eq 'uuid:cam-a' -and $id2 -eq 'uuid:cam-b') 'Match device ID
 $move = New-TestTable
 $move.Observe($first, '192.0.2.64', 'arpscan')
 $move.DiscoveryReply($link, $first, '192.0.2.64', 'onvif', $names, $null, $id)
+$move.DiscoveryReply($link, $first, '192.0.2.64', 'ssdp', $names, $null, $id2)
 $move.DiscoveryReply($link, $first, '192.0.2.65', 'onvif', $names, $null, $id)
-Assert-Result ($move.Snapshot().Count -eq 1 -and $move.Snapshot()[0].PrimaryIp -eq '192.0.2.64') 'One camera while the new address awaits confirmation'
+Assert-Result ($move.Snapshot().Count -eq 1 -and $move.Snapshot()[0].PrimaryIp -eq '192.0.2.64') 'A UPnP reply cannot overwrite the ONVIF ID while following a move'
 $legacy = New-TestTable
 $scope = $analyzer::ReplyIdentity('<ProbeMatch/>', 'onvif', $names)
 $legacy.Observe($first, '192.0.2.64', 'arpscan')
