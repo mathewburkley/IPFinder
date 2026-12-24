@@ -976,7 +976,7 @@ namespace IPFinder
         {
             var a = Current;
             if (a == null || d.PrimaryIp == null || d.UsesLaptopIp) return null;
-            return a.OnLink(U.IpToUint(d.PrimaryIp)) ? d.PrimaryIp : null;
+            return a.Up && NetConfig.AlreadyReachable(d.PrimaryIp, a.Wifi ? d.Mask : null, a) ? d.PrimaryIp : null;
         }
 
 
@@ -998,7 +998,7 @@ namespace IPFinder
             var d = grid.Selected;
             bool hasIp = d?.PrimaryIp != null;
             bool wrongPort = scanAdapterId != null && selectedAdapterId != scanAdapterId;
-            bool needsCable = hasIp && Current != null && Current.Wifi && !Current.OnLink(U.IpToUint(d.PrimaryIp));
+            bool needsCable = hasIp && Current != null && Current.Wifi && ReachableIp(d) == null;
             copyIp.Enabled = hasIp;
             connect.Enabled = hasIp && !d.UsesLaptopIp && !busyConnecting && Current != null && !wrongPort && !needsCable;
             connect.Text = busyConnecting ? "Setting up laptop…" :
@@ -1124,18 +1124,14 @@ namespace IPFinder
                     if (demo) { Thread.Sleep(1200); NetConfig.AppliedIp = DemoScanner.FakeConnect(ip); NetConfig.AppliedFor = ip; msg = "Connected. Opening " + ip + " in your browser."; }
                     else
                     {
-                        var cur = AdapterInfo.Refresh(a.Id) ?? a;
-                        var mask = NetConfig.LaptopMask(ip, deviceMask, cur.Id);
-                        // Reuse an existing on-link address (including link-local 169.254.x.x/16 for a link-local device).
-                        bool sameNet = NetConfig.AlreadyReachable(ip, deviceMask == null ? null : mask, cur);
+                        var cur = AdapterInfo.Refresh(a.Id);
+                        if (cur == null || !cur.Up) throw new Exception("The adapter disconnected. Reconnect and scan again.");
+                        // Only Ethernet may need a temporary address. On Wi-Fi both ends must already agree.
+                        var mask = a.Wifi ? deviceMask : NetConfig.LaptopMask(ip, deviceMask, cur.Id);
                         bool overlapsOther = false;
-                        if (a.Wifi)   // from the adapter list: a fresh copy can't tell Hyper-V's Wi-Fi from Ethernet
+                        if (!NetConfig.AlreadyReachable(ip, deviceMask == null ? null : mask, cur))
                         {
-                            if (!cur.OnLink(U.IpToUint(ip))) throw new Exception(WifiConnectNote);
-                            sameNet = true;
-                        }
-                        if (!sameNet)
-                        {
+                            if (a.Wifi) throw new Exception(WifiConnectNote);
                             HashSet<string> otherGw;
                             overlapsOther = NetConfig.OverlapsOtherSubnet(ip, mask, cur.Id, out otherGw);
                             avoid.AddRange(otherGw);

@@ -377,6 +377,16 @@ try {
         $form.GetMethod('UpdateAll', $instance).Invoke($window, $null)
         Assert-Result ($deviceGrid.Selected.PrimaryIp -eq $case[0] -and $form.GetField('connect', $instance).GetValue($window).Enabled -eq $case[1]) "Wi-Fi Connect for $($case[0]) enabled: $($case[1])"
     }
+    # The laptop is .50/24. A camera at .108/26 can't reply directly to .50.
+    $devices.Clear()
+    $deviceGrid.RefreshRows($devices.Snapshot(), '')
+    foreach ($case in @('255.255.255.192', $false), @('invalid', $false), @('255.0.255.0', $false), @('255.255.255.128', $true)) {
+        $devices.Clear()
+        $devices.NetInfo($first, '192.168.1.108', $case[0], $null)
+        $deviceGrid.RefreshRows($devices.Snapshot(), '')
+        $reachable = $form.GetMethod('ReachableIp', $instance).Invoke($window, @($deviceGrid.Selected))
+        Assert-Result (([bool]$reachable -eq $case[1]) -and ($form.GetField('connect', $instance).GetValue($window).Enabled -eq $case[1])) "Wi-Fi Connect and model lookup respect device mask $($case[0])"
+    }
     $devices.Clear()
     $deviceGrid.RefreshRows($devices.Snapshot(), '')
     $chosen.SetValue($window, 'demo')

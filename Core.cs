@@ -2229,7 +2229,11 @@ namespace IPFinder
         public static bool AlreadyReachable(string deviceIp, string deviceMask, AdapterInfo adapter)
         {
             bool hasMask = !string.IsNullOrEmpty(deviceMask);
+            // Discovery replies come from the device. Don't let malformed text reach IpToUint on the UI thread.
+            if (hasMask && (!IPAddress.TryParse(deviceMask, out var parsed) ||
+                parsed.AddressFamily != AddressFamily.InterNetwork || parsed.ToString() != deviceMask)) return false;
             uint target = U.IpToUint(deviceIp), dm = hasMask ? U.IpToUint(deviceMask) : 0;
+            if (hasMask && (dm == 0 || (~dm & (~dm + 1)) != 0)) return false;
             return adapter.Addrs.Any(kv =>
             {
                 uint mine = U.IpToUint(kv.Key), lm = U.IpToUint(kv.Value);
