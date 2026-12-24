@@ -465,6 +465,25 @@ try {
         Start-Sleep -Milliseconds 20
     }
     Assert-Result ($form.GetField('connectedKey', $instance).GetValue($window) -eq $first -and !$net::Pending -and !$net::AppliedIp -and $network.Text -eq 'Network settings unchanged') 'Demo Wi-Fi Connect leaves both adapters unchanged'
+    $wifi = $demo::FakeAdapters()[1]
+    $newWifi = $demo::FakeAdapters()[1]
+    Assert-Result ($wifi.SameWifi($newWifi)) 'Unchanged Wi-Fi keeps the device list'
+    $newWifi.Up = $false
+    Assert-Result (!$wifi.SameWifi($newWifi)) 'A disconnected radio is stale even if it keeps its IP'
+    $newWifi.Up = $true
+    $newWifi.Gateways.Add('192.168.1.1')
+    Assert-Result (!$wifi.SameWifi($newWifi)) 'Changed gateway invalidates Wi-Fi results'
+    $newWifi.Gateways.Clear()
+    $newWifi.Addrs[0] = [Collections.Generic.KeyValuePair[string,string]]::new('192.168.1.147','255.255.255.0')
+    Assert-Result (!$wifi.SameWifi($newWifi)) 'New DHCP address invalidates Wi-Fi results'
+    $form.GetField('scannedWifi', $instance).SetValue($window, $wifi)
+    $form.GetField('snapshot', $instance).SetValue($window, $devices.Snapshot())
+    $wlan = $app.GetType('IPFinder.WifiCards')
+    try {
+        $wlan::Changed = $true   # another network even though the adapter, address and mask all match
+        $form.GetMethod('CheckWifi', $instance).Invoke($window, $null)
+        Assert-Result (!$deviceGrid.Rows.Count -and !$form.GetField('connect', $instance).GetValue($window).Enabled -and !$form.GetField('export', $instance).GetValue($window).Enabled) 'Changed Wi-Fi clears results, Connect and Export even on the same subnet'
+    } finally { $wlan::Changed = $false }
     $devices.Clear()
     $deviceGrid.RefreshRows($devices.Snapshot(), '')
     $chosen.SetValue($window, 'demo')

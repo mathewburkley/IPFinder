@@ -1204,10 +1204,17 @@ namespace IPFinder
         public bool Up;
         public bool Dhcp;
         public bool Wifi;
+        public string WifiCardId;   // the radio behind this connection (may differ from a virtual adapter's ID)
         public List<KeyValuePair<string, string>> Addrs = new List<KeyValuePair<string, string>>(); // ip, mask
         public List<string> Gateways = new List<string>();
 
         public string Ipv4 { get { return Addrs.Count > 0 ? Addrs[0].Key : null; } }
+
+        public bool SameWifi(AdapterInfo current)
+        {
+            return !WifiCards.Changed && current != null && current.Up && current.Id == Id && current.Index == Index &&
+                   current.Mac == Mac && Addrs.SequenceEqual(current.Addrs) && Gateways.SequenceEqual(current.Gateways);
+        }
 
         public bool OnLink(uint ip)
         {
@@ -1244,6 +1251,7 @@ namespace IPFinder
         {
             var a = new AdapterInfo { Id = n.Id, Name = n.Name, Description = n.Description, Up = n.OperationalStatus == OperationalStatus.Up,
                                       Wifi = n.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 };
+            if (a.Wifi) a.WifiCardId = n.Id;
             try { a.Speed = n.Speed; } catch (NetworkInformationException) { }
             try { a.Mac = U.NormMac(n.GetPhysicalAddress().ToString()); } catch { a.Mac = ""; }
             try
@@ -1370,6 +1378,48 @@ namespace IPFinder
         [DllImport("wlanapi.dll")] static extern int WlanEnumInterfaces(IntPtr handle, IntPtr reserved, out IntPtr list);
         [DllImport("wlanapi.dll")] static extern void WlanFreeMemory(IntPtr memory);
         [DllImport("wlanapi.dll")] static extern int WlanCloseHandle(IntPtr handle, IntPtr reserved);
+        delegate void Notification(IntPtr data, IntPtr context);
+        [DllImport("wlanapi.dll")] static extern int WlanRegisterNotification(IntPtr handle, int source, bool ignoreDuplicate,
+            Notification callback, IntPtr context, IntPtr reserved, IntPtr previous);
+
+        // Two different sites can give the laptop identical IP settings. Listen for a connection
+        // change on the selected radio without reading the network name or location.
+        static readonly Notification callback = NetworkEvent;   // keep the Windows callback alive
+        static IntPtr watch;
+        static string radio;
+        public static volatile bool Changed;
+
+        static void NetworkEvent(IntPtr data, IntPtr context)
+        {
+            // WLAN_NOTIFICATION_DATA starts with source, code and interface GUID.
+            int code = Marshal.ReadInt32(data, 4);
+            if (code != 9 && code != 10 && code != 14 && code != 20 && code != 21) return; // joining, joined, removed, leaving, left
+            var id = (Guid)Marshal.PtrToStructure(IntPtr.Add(data, 8), typeof(Guid));
+            if (radio == null || id.ToString("B").Equals(radio, StringComparison.OrdinalIgnoreCase)) Changed = true;
+        }
+
+        public static bool Watch(string id)
+        {
+            StopWatching();
+            radio = id;
+            Changed = false;
+            try
+            {
+                const int AutoConfig = 8;
+                if (WlanOpenHandle(2, IntPtr.Zero, out _, out watch) == 0 &&
+                    WlanRegisterNotification(watch, AutoConfig, false, callback, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero) == 0)
+                    return true;
+            }
+            catch (Exception ex) { Log.Write("Wi-Fi notifications: " + ex.Message); }
+            StopWatching();
+            return false;
+        }
+
+        public static void StopWatching()
+        {
+            if (watch != IntPtr.Zero) WlanCloseHandle(watch, IntPtr.Zero);
+            watch = IntPtr.Zero;
+        }
 
         // The ID of every Wi-Fi card, written like AdapterInfo.Id. Empty if the laptop has no Wi-Fi.
         public static List<string> Ids()
@@ -1588,7 +1638,8 @@ namespace IPFinder
     class Scanner : IScanner
     {
         readonly DeviceTable t;
-        volatile bool stop, sweeping;
+        volatile bool stopRequested, sweeping;
+        bool stop => stopRequested || (ad.Wifi && WifiCards.Changed);
         volatile string warning;
         AdapterInfo ad;
         readonly List<Thread> threads = new List<Thread>();
@@ -1614,7 +1665,7 @@ namespace IPFinder
 
         public void Start(AdapterInfo a)
         {
-            ad = a; stop = false; holdSweep = false; warning = null;
+            ad = a; stopRequested = false; holdSweep = false; warning = null;
             Log.Write("Scan start on " + a.Name + " / " + a.Description + " mac " + a.Mac + " ip " + (a.Ipv4 ?? "none") + " idx " + a.Index);
             lock (threads)
             {
@@ -1626,7 +1677,7 @@ namespace IPFinder
             }
         }
 
-        public void Stop() { stop = true; Log.Write("Scan stop requested"); }
+        public void Stop() { stopRequested = true; Log.Write("Scan stop requested"); }
 
         Thread Spawn(ThreadStart fn)
         {
@@ -1638,6 +1689,7 @@ namespace IPFinder
         string CurrentIp()
         {
             var a = AdapterInfo.Refresh(ad.Id);
+            if (ad.Wifi && !ad.SameWifi(a)) return null;
             return a == null ? null : a.Ipv4;
         }
 
@@ -1989,7 +2041,7 @@ namespace IPFinder
                 lock (asked)
                 {
                     if (!asked.TryGetValue(key, out var current) || current != attempt) return false;
-                    if (t.StillAt(mac, ip)) return true;
+                    if ((!adapter.Wifi || !WifiCards.Changed) && t.StillAt(mac, ip) && Routes.UsesAdapter(ip, adapter.Index)) return true;
                     asked.Remove(key);
                     return false;
                 }
@@ -2004,7 +2056,7 @@ namespace IPFinder
                     bool onvif = false;   // answered ONVIF = it's a camera (or video encoder)
                     try
                     {
-                        if (!StillCurrent() || !Routes.UsesAdapter(ip, adapter.Index) ||
+                        if (!StillCurrent() ||
                             (adapter.Wifi && NetConfig.OverlapsOtherSubnet(ip, "255.255.255.255", adapter.Id, out _)))
                         {
                             lock (asked) attempt.Running = false;

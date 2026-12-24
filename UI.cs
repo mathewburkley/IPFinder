@@ -399,6 +399,8 @@ namespace IPFinder
         ScanState state = ScanState.Idle;
         List<AdapterInfo> adapters = new List<AdapterInfo>();
         string selectedAdapterId, scanAdapterId, connectedKey;
+        AdapterInfo scannedWifi;
+        bool wifiChanged;
         List<Device> snapshot = new List<Device>();
         double scanStart, lastSlow, lastAdapter, toastUntil;
         int lastVersion = -1;
@@ -694,6 +696,26 @@ namespace IPFinder
             if (!blinking && selectedAdapterId == null)
                 selectedAdapterId = adapters.FirstOrDefault(a => !a.Wifi)?.Id;
             lastAdapter = U.NowSec();
+            CheckWifi();
+        }
+
+        void CheckWifi()
+        {
+            if (scannedWifi == null) return;
+            var current = adapters.FirstOrDefault(a => a.Id == scannedWifi.Id);
+            if (scannedWifi.SameWifi(current) && current.WifiCardId == scannedWifi.WifiCardId) return;
+
+            // Discard the list even after Stop. A different site's camera could have the same IP.
+            scannedWifi = null;
+            wifiChanged = true;
+            scanAdapterId = connectedKey = null;
+            StopScan();
+            Identify.Reset();
+            table.Clear();
+            snapshot.Clear();
+            grid.RefreshRows(snapshot, "");
+            filter.Clear();
+            ShowToast("Wi-Fi changed. Check the connection and scan again.", true);
         }
 
         void ShowAdapterMenu()
@@ -916,6 +938,17 @@ namespace IPFinder
                 return;
             }
             if (a.Wifi && !a.Up) { ShowToast("Join the site's Wi-Fi network in Windows first, then scan.", true); return; }
+            if (a.Wifi && a.Ipv4 == null) { ShowToast("Wait for Windows to get a Wi-Fi IPv4 address, then scan again.", true); return; }
+            if (!demo && a.Wifi && !WifiCards.Watch(a.WifiCardId))
+            {
+                WifiCards.Changed = true;
+                CheckWifi();
+                ShowToast("Windows couldn't monitor Wi-Fi changes. Reconnect and try again.", true);
+                return;
+            }
+            if (!a.Wifi) WifiCards.StopWatching();
+            scannedWifi = a.Wifi ? a : null;
+            wifiChanged = false;
             if (demo) table.SetOwn(new[] { a.Mac }, new string[0]); else RefreshOwnAddresses();
             Identify.Reset();
             table.Clear();
@@ -961,12 +994,14 @@ namespace IPFinder
             if (toast.Visible && now > toastUntil) toast.Visible = false;
             if (now - lastSlow < 0.3) return;
             lastSlow = now;
+            if (WifiCards.Changed) CheckWifi();
             if (now - lastAdapter > 2)
             {
                 RefreshAdapters();
                 if (!demo && !blinking && scanAdapterId != null) RefreshOwnAddresses();
             }
-            var changes = table.SnapshotIfChanged(ref lastVersion);
+            // A capture or ARP lookup already in progress can finish after a network change.
+            var changes = wifiChanged ? null : table.SnapshotIfChanged(ref lastVersion);
             if (changes != null)
             {
                 snapshot = changes;
@@ -1049,7 +1084,12 @@ namespace IPFinder
             emptyTitle.Visible = emptyHelp.Visible = empty;
             if (!empty) return;
             emptyHelp.ForeColor = Theme.Muted;
-            if (filter.Text.Trim().Length > 0)
+            if (wifiChanged)
+            {
+                emptyTitle.Text = "Wi-Fi changed";
+                emptyHelp.Text = "Check the selected adapter and scan again for devices on this network.";
+            }
+            else if (filter.Text.Trim().Length > 0)
             {
                 emptyTitle.Text = "No matching devices";
                 emptyHelp.Text = "Try another IP, manufacturer, model or MAC address.";
@@ -1124,6 +1164,7 @@ namespace IPFinder
         // Connect: give the laptop a free address next to the device, then open its web page.
         void OnConnect(Device dev)
         {
+            if (scannedWifi != null) RefreshAdapters();
             var ip = dev == null ? null : dev.PrimaryIp;
             var a = Current;
             if (ip == null || dev.UsesLaptopIp || a == null || a.Id != scanAdapterId || busyConnecting) return;
@@ -1155,6 +1196,8 @@ namespace IPFinder
                         // Include hidden virtual and VPN adapters here, and recheck after the browser port tests.
                         void CheckRoute()
                         {
+                            if (a.Wifi && !a.SameWifi(AdapterInfo.Refresh(a.Id)))
+                                throw new Exception("Wi-Fi changed. Scan again before connecting.");
                             if (!Routes.UsesAdapter(ip, cur.Index) ||
                                 (a.Wifi && NetConfig.OverlapsOtherSubnet(ip, "255.255.255.255", cur.Id, out _)))
                                 throw new Exception(RouteWarning);
@@ -1201,8 +1244,9 @@ namespace IPFinder
                     {
                         busyConnecting = false;
                         if (closeRequested) { Close(); return; }
-                        if (!err) connectedKey = key;
                         RefreshAdapters();
+                        if (wifiChanged) { UpdateAll(); return; }
+                        if (!err) connectedKey = key;
                         // Now the laptop is on the device's range, so it can ask the device what model it is.
                         if (!err && !demo) Identify.Start(dev, ReachableIp(dev), table, Current, afterConnect: true);
                         ShowToast(msg, err);
@@ -1254,6 +1298,7 @@ namespace IPFinder
             Hide();
             scanner.Stop();
             Identify.Reset();
+            WifiCards.StopWatching();
             cancel?.Cancel();
             // Let the address check remove its temporary routes first. A shutdown clears those anyway.
             if (e.CloseReason != CloseReason.WindowsShutDown) scanner.PauseSweep(10000);
