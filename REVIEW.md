@@ -157,6 +157,14 @@ The offline tests can't change a real adapter, so check these by hand before rel
 - Give a device the same IP as the laptop's Wi-Fi. It should show **Duplicate IP** with Connect
   disabled. Turn Wi-Fi off: the warning clears within a few seconds.
 
+## 2.20 checks (scrollbars)
+
+`ScrollStrip` in `UI.cs` draws our scrollbar on top of the Windows one, which still does the measuring.
+
+- In the device list, device details, switch details and About window: drag the bar, click above and below
+  it, and use the mouse wheel over the bar and over the content. The last row should be reachable.
+- Resize the window and switch **Dark** / **Light** while a bar is showing. No Windows bar should show beside it.
+
 ## 2.19 checks (scrollbars and icon)
 
 - In demo mode, make the window short enough that the device list and details both scroll. Click **Dark** or

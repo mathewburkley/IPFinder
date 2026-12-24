@@ -23,6 +23,7 @@ namespace IPFinder
         public static Color Card => PickColor(0xffffff, 0x1a2124);
         public static Color Subtle => PickColor(0xeef3f5, 0x202a2e);
         public static Color Border => PickColor(0xd2dfe2, 0x344247);
+        public static Color ScrollThumb => PickColor(0x83999f, 0x5b6f76);
         public static Color Ink => PickColor(0x16262c, 0xedf3f4);
         public static Color Muted => PickColor(0x49616a, 0xa9bcc1);
         public static Color Accent => PickColor(0x00685d, 0x7de1cd);
@@ -46,8 +47,8 @@ namespace IPFinder
 
         [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] static extern int SetWindowTheme(IntPtr h, string style, string parts);
 
-        // Windows draws the scrollbars, so our colours don't reach them. Ask for the same dark or
-        // light set that File Explorer uses. If Windows doesn't have it, the bar stays as it was.
+        // Vertical scrollbars are covered by our own ScrollStrip. Ask Windows for File Explorer's dark or
+        // light set as well, for the sideways scrollbar and the moment before a strip appears.
         public static void ApplyScrollBar(Control c)
         {
             if (!c.IsHandleCreated) return;
@@ -251,6 +252,110 @@ namespace IPFinder
         }
     }
 
+    // Windows draws scrollbars in its own greys, which don't match our colours. This sits on top of a
+    // Windows scrollbar and draws it our way. The real one stays underneath: it still works out how far
+    // the content can scroll, and we copy its position.
+    class ScrollStrip : Control
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        struct ScrollInfo { public int Size, Mask, Min, Max, Page, Pos, TrackPos; }
+        [DllImport("user32.dll")] static extern bool GetScrollInfo(IntPtr h, int bar, ref ScrollInfo info);
+
+        readonly Control target;         // a scrollbar, or a control with one along its right edge
+        readonly Action<int> scrollTo;   // moves the content to a position
+        ScrollInfo now;
+        int grab = -1;                   // while dragging: how far down the thumb the mouse took hold
+        public int HeaderHeight;         // leaves room beside a table's heading row
+
+        // Add target to its parent first, so the strip can go on top of it.
+        public ScrollStrip(Control target, Action<int> scrollTo)
+        {
+            this.target = target;
+            this.scrollTo = scrollTo;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            SetStyle(ControlStyles.Selectable, false);
+            Visible = false;
+            target.Parent.Controls.Add(this);
+            BringToFront();
+            Application.Idle += FollowTarget;   // runs whenever the window has finished handling input
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            Application.Idle -= FollowTarget;
+            base.Dispose(disposing);
+        }
+
+        void FollowTarget(object sender, EventArgs e)
+        {
+            if (!target.IsHandleCreated) return;
+            var panel = target as Panel;
+            Visible = panel != null ? panel.VerticalScroll.Visible : target.Visible;
+            if (!Visible) return;
+            bool isBar = target is ScrollBar;
+            int width = isBar ? target.Width : SystemInformation.VerticalScrollBarWidth;
+            SetBounds(target.Right - width, target.Top, width, target.Height);
+            var info = new ScrollInfo { Size = Marshal.SizeOf(typeof(ScrollInfo)), Mask = 7 };   // 7 = range, page and position
+            GetScrollInfo(target.Handle, isBar ? 2 : 1, ref info);
+            if (info.Equals(now)) return;
+            now = info;
+            Invalidate();
+        }
+
+        int Track => Height - HeaderHeight;
+        int Range => now.Max - now.Min + 1 - now.Page;   // how far the content can move
+
+        // The part you drag. Empty when everything already fits.
+        Rectangle Thumb()
+        {
+            if (now.Page <= 0 || Range <= 0) return Rectangle.Empty;
+            int h = Math.Max(Theme.S(28), Track * now.Page / (Range + now.Page));
+            if (h >= Track) return Rectangle.Empty;
+            return new Rectangle(0, HeaderHeight + (int)((long)(Track - h) * (now.Pos - now.Min) / Range), Width, h);
+        }
+
+        void ScrollBy(int distance)
+        {
+            scrollTo(Math.Max(now.Min, Math.Min(now.Min + Range, now.Pos + distance)));
+            FollowTarget(null, null);
+        }
+
+        void DragTo(int y)
+        {
+            var thumb = Thumb();
+            if (!thumb.IsEmpty) ScrollBy((int)((long)(y - grab - thumb.Y) * Range / (Track - thumb.Height)));
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            var thumb = Thumb();
+            if (e.Button != MouseButtons.Left || thumb.IsEmpty) return;
+            bool onThumb = e.Y >= thumb.Top && e.Y < thumb.Bottom;
+            grab = onThumb ? e.Y - thumb.Top : thumb.Height / 2;
+            if (!onThumb) DragTo(e.Y);   // a click on the track jumps there
+            Invalidate();
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e) { if (grab >= 0) DragTo(e.Y); }
+        protected override void OnMouseCaptureChanged(EventArgs e) { grab = -1; Invalidate(); }
+        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); Invalidate(); }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); Invalidate(); }
+        protected override void OnMouseWheel(MouseEventArgs e) { if (Range > 0) ScrollBy(-Math.Sign(e.Delta) * Math.Max(1, now.Page / 3)); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(Theme.Card);
+            using (var b = new SolidBrush(Theme.Subtle)) g.FillRectangle(b, 0, 0, Width, HeaderHeight);
+            var thumb = Thumb();
+            if (thumb.IsEmpty) return;
+            Gfx.Hq(g);
+            bool active = grab >= 0 || ClientRectangle.Contains(PointToClient(MousePosition));
+            thumb.Inflate(-(Width - Theme.S(6)) / 2, -Theme.S(3));
+            Gfx.FillRound(g, active ? Theme.Muted : Theme.ScrollThumb, thumb, Theme.S(3));
+        }
+    }
+
     class MenuRenderer : ToolStripProfessionalRenderer
     {
         public MenuRenderer() : base(new MenuColors()) { }
@@ -345,7 +450,7 @@ namespace IPFinder
             AutoScaleMode = AutoScaleMode.None;
             DoubleBuffered = ResizeRedraw = true;
             var area = Screen.FromPoint(Cursor.Position).WorkingArea;
-            MinimumSize = new Size(Math.Min(area.Width, Theme.S(752)), Math.Min(area.Height, Theme.S(493)));
+            MinimumSize = new Size(Math.Min(area.Width, Theme.S(764)), Math.Min(area.Height, Theme.S(493)));
             Size = new Size(Math.Min(area.Width - Theme.S(24), Theme.S(1240)), Math.Min(area.Height - Theme.S(24), Theme.S(774)));
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
@@ -357,6 +462,7 @@ namespace IPFinder
             inspector.Controls.AddRange(new Control[] { detailsHost, copyIp, connect, connectHint });
             detailsHost.Controls.Add(info);
             Theme.ThemeScrollBarWhenCreated(detailsHost);
+            new ScrollStrip(detailsHost, y => detailsHost.AutoScrollPosition = new Point(0, y));
             footer.Controls.AddRange(new Control[] { link, laptop, network, restore });
             scanStatus.TextAlign = network.TextAlign = ContentAlignment.MiddleRight;
             emptyTitle.TextAlign = emptyHelp.TextAlign = toast.TextAlign = ContentAlignment.MiddleCenter;
@@ -778,6 +884,7 @@ namespace IPFinder
                 footer.Controls.Add(ok);
                 dialog.ClientSize = new Size(width, footer.Bottom);
                 dialog.Controls.AddRange(new Control[] { mark, name, version, body, footer });
+                new ScrollStrip(body, pos => body.AutoScrollPosition = new Point(0, pos));
                 dialog.AcceptButton = dialog.CancelButton = ok;
                 // Keep the standard Windows message box's Ctrl+C shortcut.
                 dialog.KeyDown += (s, e) => {

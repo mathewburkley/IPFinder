@@ -40,6 +40,8 @@ namespace IPFinder
             "2. Select your Ethernet adapter and click " + FindSwitchLabel + ". Discovery may take up to two minutes.\n\n" +
             "3. If no switch is detected, use Blink port light to locate the physical switch port.";
 
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int message, IntPtr w, IntPtr l);
+
         void SetupSwitch()
         {
             Controls.AddRange(new Control[] { deviceTab, switchTab, card, find });
@@ -53,6 +55,8 @@ namespace IPFinder
                 "Unmanaged switches are not supported for automatic identification.\n" +
                 "IP Finder does not verify PoE delivery, cable wiring, or cable integrity.";
             Theme.ThemeScrollBarWhenCreated(details);
+            // A text box scrolls by lines: 0xCE asks for the first line shown, 0xB6 moves by a number of lines.
+            new ScrollStrip(details, line => SendMessage(details.Handle, 0xB6, IntPtr.Zero, (IntPtr)(line - (int)SendMessage(details.Handle, 0xCE, IntPtr.Zero, IntPtr.Zero))));
             announcement.Paint += (s, e) => DrawAnnouncement(e.Graphics);
             deviceTab.Click += (s,e) => SelectMode(false);
             switchTab.Click += (s,e) => SelectMode(true);

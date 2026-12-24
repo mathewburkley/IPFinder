@@ -52,12 +52,21 @@ namespace IPFinder
             Columns[Status].DefaultCellStyle.Padding = new Padding(Theme.S(21), 0, 0, 0);
             Columns[Status].DefaultCellStyle.Font = Theme.F(9);
             foreach (var bar in Controls.OfType<ScrollBar>()) Theme.ThemeScrollBarWhenCreated(bar);
+            new ScrollStrip(VerticalScrollBar, ScrollToPixel) { HeaderHeight = ColumnHeadersHeight };
             ApplyTheme();
             Resize += (s, e) => FitColumns();
             ColumnHeaderMouseClick += (s, e) => {
                 if (e.Button != MouseButtons.Left || e.ColumnIndex < 0) return;
                 if (e.ColumnIndex == Tick) TickAllShown(); else SortOn(e.ColumnIndex);
             };
+        }
+
+        // The grid scrolls by whole rows, and every row is the same height.
+        void ScrollToPixel(int y)
+        {
+            if (Rows.Count == 0) return;
+            int height = Rows[0].Height;
+            FirstDisplayedScrollingRowIndex = Math.Min(Rows.Count - 1, (y + height - 1) / height);
         }
 
         void AddColumn(string title, float weight, int minWidth)
@@ -96,6 +105,7 @@ namespace IPFinder
             updating = true;
             if (CurrentCell != null) CurrentCell = Rows[CurrentCell.RowIndex].Cells[Ip];
             Columns[Ip].MinimumWidth = Theme.S(mac ? 124 : 140);
+            Columns[Model].MinimumWidth = Theme.S(mac ? 108 : 84);   // fits the smallest window without scrolling sideways
             Columns[Maker].Visible = maker;
             Columns[Mac].Visible = mac;
             foreach (DataGridViewRow row in Rows) row.Height = RowHeight();

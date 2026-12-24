@@ -3,6 +3,14 @@
 What changed in each version of IP Finder. Newest first.
 Download the latest version: https://github.com/mathewburkley/IPFinder/releases/latest
 
+## 2.20 (2026-12-24)
+
+### Changed
+- Scrollbars now use IP Finder's own colours in Dark and Light mode, instead of the greys Windows picks.
+
+### Fixed
+- The lines between devices are the right colour. They were nearly black in Light mode and invisible in Dark mode.
+
 ## 2.19 (2026-12-24)
 
 ### Fixed
