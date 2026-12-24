@@ -157,6 +157,12 @@ The offline tests can't change a real adapter, so check these by hand before rel
 - Give a device the same IP as the laptop's Wi-Fi. It should show **Duplicate IP** with Connect
   disabled. Turn Wi-Fi off: the warning clears within a few seconds.
 
+## 2.19 checks (scrollbars and icon)
+
+- In demo mode, make the window short enough that the device list and details both scroll. Click **Dark** or
+  **Light**: every scrollbar should change with the window. Check **About IP Finder** in both modes too.
+- Check that the **Port Locator** icon is sharp at 100%, 125% and 150% Windows scaling.
+
 ## 2.18 checks (Wi-Fi shared by Hyper-V)
 
 - On a laptop with a Hyper-V external switch on its Wi-Fi card, join a network. **Wi-Fi (Hyper-V)** should be

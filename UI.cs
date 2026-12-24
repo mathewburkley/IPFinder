@@ -156,30 +156,27 @@ namespace IPFinder
         public static void StrokeRound(Graphics g, Color c, RectangleF r, float rad, float w = 1) { using (var p = Round(r, rad)) using (var pen = new Pen(c, w)) g.DrawPath(pen, p); }
         public static void Dot(Graphics g, Color c, float cx, float cy, float d) { using (var b = new SolidBrush(c)) g.FillEllipse(b, cx - d / 2, cy - d / 2, d, d); }
 
-        // Lucide Network (https://lucide.dev/icons/network). Keep the SVG's 24 x 24
-        // coordinates and scale the drawing to the tab. See Lucide-LICENSE.txt.
+        // Lucide Network (https://lucide.dev/icons/network), see Lucide-LICENSE.txt. Shrinking the
+        // 24 x 24 original to 16 pixels puts its lines between pixels, which looks blurry. So draw
+        // the same shape from whole pixels: three boxes on a 3 x 3 layout, joined by a branch.
         public static void NetworkIcon(Graphics g, Color color, Rectangle bounds)
         {
-            var state = g.Save();
-            float size = Theme.S(16);
-            g.TranslateTransform(bounds.X + (bounds.Width - size) / 2, bounds.Y + (bounds.Height - size) / 2);
-            g.ScaleTransform(size / 24, size / 24);
+            int line = Theme.S(1), box = Theme.S(5.33f);
+            if ((box - line) % 2 != 0) box--;   // so a line can sit exactly in the middle of a box
+            int left = bounds.X + (bounds.Width - 3 * box) / 2, top = bounds.Y + (bounds.Height - 3 * box) / 2;
+            float half = line / 2f;             // a pen draws half its width on each side of its path
+            foreach (var corner in new[] { new Point(left + box, top), new Point(left, top + 2 * box), new Point(left + 2 * box, top + 2 * box) })
+                StrokeRound(g, color, new RectangleF(corner.X + half, corner.Y + half, box - line, box - line), Theme.S(1), line);
 
-            StrokeRound(g, color, new Rectangle(9, 2, 6, 6), 1, 2);
-            StrokeRound(g, color, new Rectangle(2, 16, 6, 6), 1, 2);
-            StrokeRound(g, color, new Rectangle(16, 16, 6, 6), 1, 2);
-            using (var pen = new Pen(color, 2) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-            using (var branch = new GraphicsPath())
+            int middle = (box - line) / 2;      // from a box's edge to the line through its middle
+            using (var brush = new SolidBrush(color))
             {
-                branch.AddLine(5, 16, 5, 13);
-                branch.AddArc(5, 12, 2, 2, 180, 90);
-                branch.AddLine(6, 12, 18, 12);
-                branch.AddArc(17, 12, 2, 2, 270, 90);
-                branch.AddLine(19, 13, 19, 16);
-                g.DrawPath(pen, branch);
-                g.DrawLine(pen, 12, 8, 12, 12);
+                int branch = top + box + middle;
+                g.FillRectangle(brush, left + middle, branch, 2 * box + line, line);                            // across
+                g.FillRectangle(brush, left + box + middle, top + box, line, middle);                           // up to the top box
+                g.FillRectangle(brush, left + middle, branch, line, top + 2 * box - branch);                    // down to the left box
+                g.FillRectangle(brush, left + 2 * box + middle, branch, line, top + 2 * box - branch);          // down to the right box
             }
-            g.Restore(state);
         }
 
     }
