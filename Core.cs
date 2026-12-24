@@ -535,9 +535,12 @@ namespace IPFinder
         public void Clear() { lock (L) { d.Clear(); version++; } }
         public bool IsOwnMac(string mac) { lock (L) return OwnMacs.Contains(mac); }
         public bool IsOwnIp(string ip) { lock (L) return OwnIps.Contains(ip); }
-        public bool StillAt(string mac, string ip)
+        // The row key can be a MAC or "ip:...". The device can report a mask while work is pending.
+        public bool StillAt(string key, string ip, AdapterInfo adapter = null)
         {
-            lock (L) return d.TryGetValue(mac, out var device) && device.PrimaryIp == ip && !OwnIps.Contains(ip);
+            lock (L) return key != null && ip != null && d.TryGetValue(key, out var device) &&
+                device.PrimaryIp == ip && !OwnIps.Contains(ip) &&
+                (adapter == null || !adapter.Wifi || NetConfig.AlreadyReachable(ip, device.Mask, adapter));
         }
 
         public void SetOwn(IEnumerable<string> macs, IEnumerable<string> ips)
@@ -2151,7 +2154,7 @@ namespace IPFinder
                 lock (asked)
                 {
                     if (!asked.TryGetValue(key, out var current) || current != attempt) return false;
-                    if ((!adapter.Wifi || !WifiCards.Changed) && t.StillAt(mac, ip) && Routes.UsesAdapter(ip, adapter.Index)) return true;
+                    if ((!adapter.Wifi || !WifiCards.Changed) && t.StillAt(mac, ip, adapter) && Routes.UsesAdapter(ip, adapter.Index)) return true;
                     asked.Remove(key);
                     return false;
                 }

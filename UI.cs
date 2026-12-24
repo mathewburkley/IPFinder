@@ -1171,10 +1171,12 @@ namespace IPFinder
             var a = Current;
             if (ip == null || dev.UsesLaptopIp || a == null || a.Id != scanAdapterId || busyConnecting) return;
             if (a.Wifi && WifiProblem(a, dev) != null) return;
+            var key = dev.Key;
+            const string changed = "The device or its network settings changed. Check the selected device before connecting.";
+            if (!table.StillAt(key, ip, a)) { ShowToast(changed, true); return; }
             busyConnecting = true;
             UpdateAll();
             var avoid = table.AllKnownIps();   // includes gateways reported by any device on the switch
-            var key = dev.Key;
             var deviceMask = dev.Mask;   // only known when the device reported its own settings
             new Thread(() =>
             {
@@ -1200,8 +1202,7 @@ namespace IPFinder
                         {
                             if (a.Wifi && !a.SameWifi(AdapterInfo.Refresh(a.Id)))
                                 throw new Exception("Wi-Fi changed. Scan again before connecting.");
-                            if (dev.Mac != null && !table.StillAt(dev.Mac, ip))
-                                throw new Exception("The device address changed. Check its current IP before connecting.");
+                            if (!table.StillAt(key, ip, a)) throw new Exception(changed);
                             if (!Routes.UsesAdapter(ip, cur.Index) ||
                                 (a.Wifi && NetConfig.OverlapsOtherSubnet(ip, "255.255.255.255", cur.Id, out _)))
                                 throw new Exception(RouteWarning);
@@ -1219,6 +1220,7 @@ namespace IPFinder
                             if (!scanner.PauseSweep(15000)) throw new Exception("Still checking default addresses. Try again in a few seconds.");
                             var mine = NetConfig.PickIp(ip, mask, cur, avoid);
                             if (mine == null) throw new Exception("Couldn't find a free address next to " + ip);
+                            if (!table.StillAt(key, ip, a)) throw new Exception(changed);
                             var e2 = NetConfig.Apply(cur, mine, mask);
                             if (e2 != null) throw new Exception(e2);
                             table.AddOwnIp(mine);

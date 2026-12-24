@@ -333,6 +333,13 @@ $row = $ipOnly.Snapshot()[0]
 Assert-Result (!$row.Mac -and $row.UsesLaptopIp -and $row.SameIpAs[0] -eq 'this laptop') 'A new laptop IP conflict blocks Connect before the MAC is known'
 $ipOnly.SetOwn([string[]]@('02:00:00:00:00:02'), [string[]]@())
 Assert-Result (!$ipOnly.Snapshot()[0].UsesLaptopIp) 'An IP-only device can be selected for Connect after the conflict clears'
+$pendingIp = $ipOnly.Snapshot()[0]
+Assert-Result ($ipOnly.StillAt($pendingIp.Key, $pendingIp.PrimaryIp)) 'Connect can recheck a device by its IP-only row key'
+$ipOnly.AddOwnIp('192.0.2.108')
+Assert-Result (!$ipOnly.StillAt($pendingIp.Key, $pendingIp.PrimaryIp)) 'A pending IP-only connection is cancelled if the laptop takes the address'
+$ipOnly.Clear()
+$ipOnly.SetOwn([string[]]@(), [string[]]@())
+Assert-Result (!$ipOnly.StillAt($pendingIp.Key, $pendingIp.PrimaryIp)) 'A cleared IP-only row cannot be opened'
 
 # Connect reuses an existing link-local address when talking to a link-local device.
 $adapter = [Activator]::CreateInstance($app.GetType('IPFinder.AdapterInfo'))
@@ -495,6 +502,18 @@ try {
     $form.GetMethod('SelectMode', $instance).Invoke($window, @($false))
     $devices = $form.GetField('table', $instance).GetValue($window)
     $deviceGrid = $form.GetField('grid', $instance).GetValue($window)
+    $form.GetField('scanAdapterId', $instance).SetValue($window, 'demo-wifi')
+    $devices.ObserveIpOnly('192.168.1.64', 'onvif', $null)
+    $oldRow = $devices.Snapshot()[0]
+    $devices.AddOwnIp('192.168.1.64')
+    $form.GetMethod('OnConnect', $instance).Invoke($window, @($oldRow))
+    Assert-Result (!$form.GetField('busyConnecting', $instance).GetValue($window)) 'Connect refuses a stale IP-only selection before making changes'
+    $devices.SetOwn([string[]]@(), [string[]]@())
+    $wifi = $demo::FakeAdapters()[1]
+    $devices.Observe($first, '192.168.1.108', 'arpscan')
+    Assert-Result ($devices.StillAt($first, '192.168.1.108', $wifi)) 'A queued camera is reachable before it reports a narrower mask'
+    $devices.NetInfo($first, '192.168.1.108', '255.255.255.192', $null)
+    Assert-Result (!$devices.StillAt($first, '192.168.1.108', $wifi)) 'The latest camera mask blocks pending Wi-Fi work even if the IP stays the same'
     foreach ($case in @('192.168.1.64', $true), @('10.20.30.45', $false)) {
         $devices.Clear()
         $devices.Observe('02:00:00:00:00:21', $case[0], 'announce')
