@@ -89,6 +89,32 @@ $twoReplies.Observe($router, '198.51.100.64', 'arpscan')
 $twoReplies.Observe($router, '198.51.100.65', 'arpreply')
 Assert-Result (!$twoReplies.Snapshot()[0].PrimaryIp -and !$twoReplies.AllKnownIps().Count) 'Two conflicting ARP replies alone prove neither address'
 $twoReplies.Observe($router, '192.0.2.1', 'announce')
+
+# Without packet capture, repeat ONVIF replies should still follow a camera by MAC.
+$link = [Activator]::CreateInstance($app.GetType('IPFinder.AdapterInfo'))
+$link.Addrs.Add([Collections.Generic.KeyValuePair[string,string]]::new('192.0.2.50', '255.255.255.0'))
+$link.Gateways.Add('192.0.2.1')
+$names = [Collections.Generic.List[string]]::new()
+$names.Add('Test camera')
+$id = $analyzer::ReplyIdentity('<w:MessageID>uuid:random</w:MessageID><w:Address>urn:uuid:cam-a</w:Address>', 'onvif', $names)
+$id2 = $analyzer::ReplyIdentity("USN: uuid:cam-b::upnp:rootdevice", 'ssdp', $names)
+Assert-Result ($id -eq 'uuid:cam-a' -and $id2 -eq 'uuid:cam-b') 'Match device IDs, not discovery message IDs'
+$move = New-TestTable
+$move.Observe($first, '192.0.2.64', 'arpscan')
+$move.DiscoveryReply($link, $first, '192.0.2.64', 'onvif', $names, $null, $id)
+$move.DiscoveryReply($link, $first, '192.0.2.65', 'onvif', $names, $null, $id)
+Assert-Result ($move.Snapshot().Count -eq 1 -and $move.Snapshot()[0].PrimaryIp -eq '192.0.2.64') 'One camera while the new address awaits confirmation'
+$legacy = New-TestTable
+$scope = $analyzer::ReplyIdentity('<ProbeMatch/>', 'onvif', $names)
+$legacy.Observe($first, '192.0.2.64', 'arpscan')
+$legacy.DiscoveryReply($link, $first, '192.0.2.64', 'onvif', $names, $null, $scope)
+$legacy.DiscoveryReply($link, $first, '192.0.2.65', 'onvif', $names, $null, $scope)
+$shared = New-TestTable
+$shared.DiscoveryReply($link, $router, '192.0.2.1', 'onvif', $names, $null, $id)
+$shared.DiscoveryReply($link, $router, '192.0.2.12', 'onvif', $names, $null, $id)
+$shared.DiscoveryReply($link, $second, '192.0.2.20', 'onvif', $names, $null, $id)
+$shared.DiscoveryReply($link, $second, '192.0.2.21', 'onvif', $names, $null, $id2)
+Assert-Result ($shared.Snapshot().Count -eq 4 -and $shared.Snapshot()[0].PrimaryIp -eq '192.0.2.1' -and !$shared.Snapshot()[0].OtherIps.Count -and !$shared.Snapshot()[2].OtherIps.Count) 'A gateway or different device ID never proves a move'
 # The scan stops just after a packet from a camera's second address.
 $stopped = New-TestTable
 $stopped.Observe($first, '192.0.2.10', 'arp')
@@ -98,6 +124,9 @@ $stopped.Listening = $false
 $before = $bench.SnapshotIfChanged([ref]$version)
 Assert-Result ($before[0].PrimaryIp -eq '192.0.2.10') 'Wait while old address is active'
 Start-Sleep -Milliseconds 10300
+$moved = $move.Snapshot()
+Assert-Result ($legacy.Snapshot().Count -eq 1 -and $legacy.Snapshot()[0].PrimaryIp -eq '192.0.2.65') 'Matching MAC and ONVIF scopes follow a local camera without a UUID'
+Assert-Result ($moved.Count -eq 1 -and $moved[0].Mac -eq $first -and $moved[0].PrimaryIp -eq '192.0.2.65' -and $moved[0].OtherIps[0] -eq '192.0.2.64') 'Socket replies follow a camera after ten quiet seconds without packet capture'
 $after = $bench.SnapshotIfChanged([ref]$version)
 Assert-Result ($after[0].PrimaryIp -eq '198.51.100.11' -and $after[0].OtherIps[0] -eq '192.0.2.10') 'One packet and ten quiet seconds'
 Assert-Result (!$after[0].Mask -and !$after[0].Gateway) 'Old network settings cleared'

@@ -380,6 +380,7 @@ namespace IPFinder
         public bool Dhcp;
         public string Mask, Gateway;   // only when the device reported its own settings (e.g. Hikvision/Dahua discovery)
         public string Location;        // its UPnP description page, from its UPnP announcement
+        public string ReplyId;         // identity from a direct discovery reply, used only by the live table
         public List<string> SameIpAs = new List<string>();   // MACs of other devices with the same main IP (filled by Snapshot)
         public bool UsesLaptopIp;      // one of the laptop's own adapters has this IP too (filled by Snapshot)
         public DateTime First, Last;
@@ -690,6 +691,39 @@ namespace IPFinder
             }
         }
 
+        // A socket reply has a source IP but no Ethernet header. ARP alone may point at a proxy.
+        // Follow a move only when both replies identify the same device on the same local MAC.
+        public void DiscoveryReply(AdapterInfo link, string mac, string ip, string method, List<string> names, string location, string id)
+        {
+            lock (L)
+            {
+                if (!U.IsUsableHostIp(ip) || OwnIps.Contains(ip) || OwnMacs.Contains(mac)) return;
+                if (mac == null) { ObserveIpOnly(ip, method, names); return; }
+                var x = Get(mac);
+                bool gateway = link.Gateways.Contains(x.PrimaryIp);
+                bool local = link.OnLink(U.IpToUint(ip)) && !link.Gateways.Contains(ip) && !gateway;
+                bool follows = local && id != null && x.ReplyId == id && x.PrimaryIp != null && link.OnLink(U.IpToUint(x.PrimaryIp)) &&
+                               !d.Values.Any(other => other.Mac != null && other != x && other.PrimaryIp == ip);
+                if (!follows && !gateway) AddIp(x, ip, "arpreply");
+                if (!follows && x.PrimaryIp != ip)
+                {
+                    // Keep the reply separate. Don't put a camera's name or web page on its router.
+                    ObserveIpOnly(ip, method, names);
+                    return;
+                }
+                if (local && id != null)
+                {
+                    x.ReplyId = id;
+                    AddIp(x, ip, "ip");   // the normal ten-second rule handles a new source address
+                }
+                x.Methods.Add("arp");
+                x.Methods.Add(method);
+                if (location != null && x.PrimaryIp == ip) x.Location = location;
+                foreach (var name in names) AddNameTo(x, name);
+                version++;
+            }
+        }
+
         // reply received on our own socket: we know the IP but not (yet) the MAC
         public void ObserveIpOnly(string ip, string method, IEnumerable<string> names)
         {
@@ -880,6 +914,16 @@ namespace IPFinder
     {
         static readonly Regex XAddr = new Regex(@"XAddrs[^>]*>([^<]*)<", RegexOptions.IgnoreCase);
         static readonly Regex Scope = new Regex(@"onvif://www\.onvif\.org/(name|hardware)/([^\s<]+)", RegexOptions.IgnoreCase);
+        // Match the endpoint or SSDP device ID, never ONVIF's per-message random ID.
+        static readonly Regex Endpoint = new Regex(@"(?:<(?:[\w.-]+:)?Address\b[^>]*>|^USN:)\s*(?:urn:)?uuid:([\w-]+)", RegexOptions.IgnoreCase | RegexOptions.Multiline);
+
+        public static string ReplyIdentity(string text, string method, List<string> names)
+        {
+            var match = Endpoint.Match(text);
+            if (match.Success) return "uuid:" + match.Groups[1].Value.ToLowerInvariant();
+            // Older ONVIF cameras sometimes send only their scopes. Require the same MAC too.
+            return method == "onvif" && names.Any(n => !string.IsNullOrWhiteSpace(n)) ? "onvif:" + string.Join("|", names) : null;
+        }
         static readonly Regex UrlIp = new Regex(@"https?://(\d{1,3}(?:\.\d{1,3}){3})");
 
         public static void Frame(byte[] f, DeviceTable t, AdapterInfo adapter = null)
@@ -1763,14 +1807,8 @@ namespace IPFinder
                     Analyzer.Ssdp(text, out sip, out location);
                     string method = ips.Count > 0 || names.Count > 0 ? "onvif" : (sip != null ? "ssdp" : null);
                     if (method == null) continue;
-                    t.ObserveIpOnly(from, method, names);
                     var mac = Arp.Resolve(from, sockIp);
-                    if (mac != null)
-                    {
-                        t.Observe(mac, from, "arpreply");
-                        t.SetLocation(mac, location);
-                        foreach (var nm in names) t.Name(mac, nm);
-                    }
+                    t.DiscoveryReply(ad, mac, from, method, names, location, Analyzer.ReplyIdentity(text, method, names));
                 }
                 catch (SocketException) { }
                 catch (ObjectDisposedException) { }
