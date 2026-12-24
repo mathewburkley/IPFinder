@@ -1,13 +1,14 @@
 # IP Finder
 
 A free, single-file Windows tool for low-voltage and security technicians. Find the IP address of a
-camera, access panel or controller connected to your laptop, or trace the switch port at the other
+camera, access panel or controller connected to your laptop or on a Wi-Fi network, or trace the switch port at the other
 end of a cable. Discovery leaves the laptop's IP address alone.
 
 ## Device Discovery
 
 1. Plug into a device or switch. A directly connected PoE device needs power from an injector.
-2. Choose your wired adapter and press **Discover Devices**.
+   To search a Wi-Fi network instead, join it in Windows first.
+2. Choose your Ethernet or Wi-Fi adapter and press **Discover Devices**.
    Press **Stop** to finish early. **Scan again** starts a fresh list.
 3. Pick a row. **Device Details** shows its IP addresses, manufacturer, model, discovery methods
    and any available default login. Click a column heading to sort, drag its edge to resize, or
@@ -25,6 +26,17 @@ end of a cable. Discovery leaves the laptop's IP address alone.
    temporarily put your laptop on the device's subnet. The bottom bar shows the selected adapter's
    Ethernet connection and local IP. If you see **Network settings modified**, select **Restore**
    on either tab or close IP Finder with the **X** to restore the saved settings.
+
+### Searching over Wi-Fi
+
+- IP Finder never picks Wi-Fi by itself. Choose it from the adapter list.
+- It checks every address on the network your laptop joined. On a network larger than
+  255.255.252.0, it checks the 1,022 addresses around your laptop.
+- Everything on the network can appear, including phones and laptops.
+- Connect works for devices on the same range as your laptop and never changes your Wi-Fi settings.
+  A new device on a factory-default address usually needs a cable.
+- Guest networks often stop devices from seeing each other, so the list may be empty. Devices behind
+  a Wi-Fi extender can share one MAC address, so some may be missing.
 
 Resize or maximize the window to suit your screen. On narrow windows, manufacturer and MAC
 appear on a second line in the same row. Click the **Dark** or **Light** button at the top
@@ -59,7 +71,8 @@ restart the laptop.
 - Listens to the device's own network chatter with Windows' built-in packet monitor
   (`pktmon`): ARP announcements, DHCP requests, ONVIF, mDNS, UPnP and LLDP.
 - Sends discovery probes (ONVIF / UPnP / mDNS) and checks common factory-default
-  addresses (Hikvision, Dahua, Axis, Mercury, etc.) by raw ARP.
+  addresses (Hikvision, Dahua, Axis, Mercury, etc.) by raw ARP. On Wi-Fi it checks the
+  laptop's own network instead.
 - A single ARP reply can identify a quiet device. If the same MAC answers for several addresses,
   IP Finder waits for the device's own traffic to confirm which address it uses.
 - Shows **Gateway** when a device reports it. **Looking for** shows a recent address the

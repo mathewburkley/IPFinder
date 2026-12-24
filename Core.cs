@@ -1155,6 +1155,7 @@ namespace IPFinder
         public long Speed;
         public bool Up;
         public bool Dhcp;
+        public bool Wifi;
         public List<KeyValuePair<string, string>> Addrs = new List<KeyValuePair<string, string>>(); // ip, mask
         public List<string> Gateways = new List<string>();
 
@@ -1170,6 +1171,18 @@ namespace IPFinder
             return false;
         }
 
+        // Every address on this adapter's own network, for the Wi-Fi scan. A network bigger than
+        // 255.255.252.0 is cut down to the 1,022 addresses around the laptop, so the scan stays quick.
+        public List<string> NetworkHosts()
+        {
+            var hosts = new List<string>();
+            if (Addrs.Count == 0) return hosts;
+            uint mask = Math.Max(U.IpToUint(Addrs[0].Value), 0xFFFFFC00);
+            uint net = U.IpToUint(Addrs[0].Key) & mask, broadcast = net | ~mask;
+            for (uint ip = net + 1; ip < broadcast; ip++) hosts.Add(U.UintToIp(ip));
+            return hosts;
+        }
+
         static readonly string[] Skip = { "virtual", "hyper-v", "vmware", "virtualbox", "tap-", "tunnel", "vpn", "loopback", "bluetooth",
             "wan miniport", "npcap", "wintun", "wireguard", "fortinet", "anyconnect", "juniper", "zscaler", "pangp", "globalprotect", "docker", "wsl" };
 
@@ -1181,7 +1194,8 @@ namespace IPFinder
 
         public static AdapterInfo From(NetworkInterface n)
         {
-            var a = new AdapterInfo { Id = n.Id, Name = n.Name, Description = n.Description, Up = n.OperationalStatus == OperationalStatus.Up };
+            var a = new AdapterInfo { Id = n.Id, Name = n.Name, Description = n.Description, Up = n.OperationalStatus == OperationalStatus.Up,
+                                      Wifi = n.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 };
             try { a.Speed = n.Speed; } catch (NetworkInformationException) { }
             try { a.Mac = U.NormMac(n.GetPhysicalAddress().ToString()); } catch { a.Mac = ""; }
             try
@@ -1204,14 +1218,15 @@ namespace IPFinder
             return a;
         }
 
-        public static List<AdapterInfo> ListWired()
+        // The laptop's real Ethernet and Wi-Fi adapters, Ethernet first.
+        public static List<AdapterInfo> ListAdapters()
         {
             var list = new List<AdapterInfo>();
             try
             {
                 foreach (var n in NetworkInterface.GetAllNetworkInterfaces())
                 {
-                    if (!IsWiredType(n.NetworkInterfaceType)) continue;
+                    if (!IsWiredType(n.NetworkInterfaceType) && n.NetworkInterfaceType != NetworkInterfaceType.Wireless80211) continue;
                     var desc = (n.Description + " " + n.Name).ToLowerInvariant();
                     if (Skip.Any(s => desc.Contains(s)) || n.Name.StartsWith("vEthernet", StringComparison.OrdinalIgnoreCase)) continue;
                     var a = From(n);
@@ -1220,7 +1235,7 @@ namespace IPFinder
                 }
             }
             catch (Exception ex) { Log.Write("adapter list failed: " + ex.Message); }
-            return list.OrderByDescending(a => a.Up).ThenBy(a => a.Name).ToList();
+            return list.OrderBy(a => a.Wifi).ThenByDescending(a => a.Up).ThenBy(a => a.Name).ToList();
         }
 
         public static AdapterInfo Refresh(string id)
@@ -1695,7 +1710,7 @@ namespace IPFinder
             }
         }
 
-        // ---- one-time ARP check of common factory-default addresses
+        // ---- one-time ARP check: common factory-default addresses on Ethernet, the laptop's own network on Wi-Fi
         // The check adds temporary routes and deletes them when it ends. If Connect gave the laptop an
         // address in the same range meanwhile, that delete could remove the route Connect needs. So
         // Connect and Restore pause the check first, and afterwards it carries on with what's left.
@@ -1749,7 +1764,10 @@ namespace IPFinder
                 Func<uint, uint, bool> overlapsOther = (net, mask) => others.Any(o => { uint m = Math.Min(mask, o[1]); return (net & m) == (o[0] & m) || (net & o[1]) == o[0]; });
                 Func<uint, bool> onOurLink = ip => cur.Addrs.Any(kv => { uint m = U.IpToUint(kv.Value); return (U.IpToUint(kv.Key) & m) == (ip & m); });
 
-                foreach (var cidr in new[] { "192.168.0.0/24", "192.168.1.0/24" })
+                // On Wi-Fi, ask every address on the network the laptop has joined. That needs no temporary
+                // routes, so the laptop's normal Wi-Fi traffic isn't disturbed.
+                if (cur.Wifi) targets.AddRange(cur.NetworkHosts());
+                else foreach (var cidr in new[] { "192.168.0.0/24", "192.168.1.0/24" })
                 {
                     if (stop) break;
                     uint net = U.IpToUint(cidr.Split('/')[0]), mask = 0xFFFFFF00;
@@ -1759,7 +1777,7 @@ namespace IPFinder
                 }
                 foreach (var ip in KnownDefaults)
                 {
-                    if (stop) break;
+                    if (stop || cur.Wifi) break;
                     if (targets.Contains(ip) || otherGw.Contains(ip) || t.IsOwnIp(ip)) continue;
                     uint v = U.IpToUint(ip);
                     if (!onOurLink(v) && Routes.Add(ip + "/32", idx)) routes.Add(ip + "/32");

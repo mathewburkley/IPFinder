@@ -3,6 +3,14 @@
 What changed in each version of IP Finder. Newest first.
 Download the latest version: https://github.com/mathewburkley/IPFinder/releases/latest
 
+## 2.17 (2026-12-24)
+
+### Added
+- Device Discovery can search a Wi-Fi network. Join the network in Windows, choose Wi-Fi from the adapter list and press Discover Devices. IP Finder checks every address on that network, up to 1,022 around your laptop on very large ones.
+- Ethernet is still chosen for you. IP Finder only uses Wi-Fi when you pick it.
+- On Wi-Fi, Connect opens devices on the same range as your laptop and never changes your Wi-Fi settings. For a device on another range, it asks you to plug in with a cable.
+- Port Locator still needs a cable, and tells you so if Wi-Fi is selected.
+
 ## 2.16 (2026-12-21)
 
 ### Changed

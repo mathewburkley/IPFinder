@@ -17,7 +17,7 @@ capture to pcapng, and parses Ethernet/ARP/IPv4/UDP frames (`Analyzer`) to learn
 device's MAC, IP(s), DHCP state, names and the gateway it seeks. A `DeviceTable` holds the
 results keyed by MAC. `Scanner` drives capture + discovery probes (ONVIF, UPnP, mDNS, and
 Hikvision SADP / Dahua DHDiscover, whose replies carry the device's own mask and gateway) + a
-one-time ARP sweep of factory-default ranges. `Identify` asks a device the laptop can reach
+one-time ARP sweep of factory-default ranges (on Wi-Fi, the laptop's own subnet instead). `Identify` asks a device the laptop can reach
 directly (same range, e.g. after Connect) for its model: ONVIF, UPnP description, Axis's open
 device-info page, SNMP sysDescr, web page title. All read-only, no passwords. `NetConfig` saves/sets/restores the laptop's IP via `netsh` for the
 Connect feature. `Creds` holds the default-login list. The main window in `UI.cs` polls
@@ -46,7 +46,7 @@ tracing and port blinking. Both tabs share one adapter selector and Restore butt
 3. **`NetConfig`** — the save/restore logic, and that Connect never sets a gateway (so the
    tech's Wi-Fi internet keeps working). This is the riskiest part for the user's laptop.
 4. **ARP sweep** — must not touch another active adapter's subnet or the Wi-Fi gateway, and
-   must remove its temporary routes afterward.
+   must remove its temporary routes afterward. A Wi-Fi scan adds no routes.
 5. **Credential handling** — `Creds` only *shows/copies* defaults; it must never auto-type
    credentials into a device. Keep it that way.
 
@@ -156,6 +156,17 @@ The offline tests can't change a real adapter, so check these by hand before rel
   original settings before IP Finder is opened again.
 - Give a device the same IP as the laptop's Wi-Fi. It should show **Duplicate IP** with Connect
   disabled. Turn Wi-Fi off: the warning clears within a few seconds.
+
+## 2.17 checks (Wi-Fi)
+
+- In demo mode, Ethernet is selected at start. Choose **Wi-Fi** and scan: the status bar says **Wi-Fi connected**.
+  Connect works for the 192.168.1.x cameras and is disabled for 10.20.30.45 with a hint to use a cable.
+  **Port Locator** disables both buttons and asks for a cable.
+- On a real Wi-Fi network with a known camera, scan and compare the list with the router's. Check the log for
+  "sweep done" and whether the capture cycles contain frames. We haven't confirmed that `pktmon` gives
+  usable frames on Wi-Fi, so the scan relies on ARP and discovery replies.
+- Compare `ipconfig /all` before and after Connect on Wi-Fi. Nothing should change.
+- Start IP Finder with Wi-Fi on and no Ethernet adapter, then plug in a USB one. It should be selected.
 
 ## 2.11 checks (bench, not over a remote session)
 

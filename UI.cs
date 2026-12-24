@@ -290,7 +290,7 @@ namespace IPFinder
         readonly FlatButton moreBtn = new FlatButton("•••", FlatButton.Kind.Subtle) { AccessibleName = "More options" };
         readonly FlatButton update = new FlatButton("", FlatButton.Kind.Secondary, "\uE896") { Visible = false };
         readonly Label title = Caption(18, Theme.W.Bold), subtitle = Caption();
-        readonly FlatButton adapter = new FlatButton("", FlatButton.Kind.Secondary, "\uE7F4") { Chevron = true, AccessibleName = "Wired adapter" };
+        readonly FlatButton adapter = new FlatButton("", FlatButton.Kind.Secondary, "\uE7F4") { Chevron = true, AccessibleName = "Network adapter" };
         const string DiscoverLabel = "Discover Devices";
         readonly FlatButton scan = new FlatButton(DiscoverLabel, FlatButton.Kind.Primary, "\uE72C");
         readonly Surface searchBox = new Surface(), results = new Surface(), inspector = new Surface();
@@ -565,11 +565,12 @@ namespace IPFinder
 
         void RefreshAdapters()
         {
-            adapters = demo ? DemoScanner.FakeAdapters() : AdapterInfo.ListWired();
+            adapters = demo ? DemoScanner.FakeAdapters() : AdapterInfo.ListAdapters();
             // A restart can briefly remove the selected adapter. Show the link drop without
             // choosing a different adapter for the rest of Blink.
+            // Wi-Fi is never chosen automatically: the tech picks it from the menu.
             if (!blinking && (selectedAdapterId == null || !adapters.Any(a => a.Id == selectedAdapterId)))
-                selectedAdapterId = adapters.Count > 0 ? adapters[0].Id : null;
+                selectedAdapterId = adapters.FirstOrDefault(a => !a.Wifi)?.Id;
             lastAdapter = U.NowSec();
         }
 
@@ -580,7 +581,7 @@ namespace IPFinder
             var menu = MenuRenderer.CreateMenu();
             foreach (var a in adapters)
             {
-                var item = new ToolStripMenuItem((a.Id == selectedAdapterId ? "✓  " : "     ") + a.Name + "  —  " + (a.Up ? "connected" : "no cable") + "   (" + a.Description + ")");
+                var item = new ToolStripMenuItem((a.Id == selectedAdapterId ? "✓  " : "     ") + a.Name + "  —  " + (a.Up ? "connected" : a.Wifi ? "not connected" : "no cable") + "   (" + a.Description + ")");
                 var id = a.Id;
                 item.Click += (s, e) =>
                 {
@@ -783,7 +784,8 @@ namespace IPFinder
             if (busyConnecting || switchMode || state == ScanState.Scanning || state == ScanState.Stopping) return;
             RefreshAdapters();
             var a = Current;
-            if (a == null) { ShowToast("No Ethernet port found. Plug in a USB Ethernet adapter.", true); return; }
+            if (a == null) { ShowToast("No Ethernet port found. Plug in a USB Ethernet adapter, or choose Wi-Fi from the adapter list.", true); return; }
+            if (a.Wifi && !a.Up) { ShowToast("Join the site's Wi-Fi network in Windows first, then scan.", true); return; }
             if (demo) table.SetOwn(new[] { a.Mac }, new string[0]); else RefreshOwnAddresses();
             table.Clear();
             Identify.Reset();
@@ -863,19 +865,25 @@ namespace IPFinder
             UpdateResults();
         }
 
+        // Connect never changes the Wi-Fi settings: that would cut the laptop off from the Wi-Fi network.
+        const string WifiConnectNote = "This device is on a different range from your Wi-Fi. Plug into it with a cable to connect.";
+
         void UpdateActions()
         {
             var d = grid.Selected;
             bool hasIp = d?.PrimaryIp != null;
             bool wrongPort = scanAdapterId != null && selectedAdapterId != scanAdapterId;
+            bool needsCable = hasIp && Current != null && Current.Wifi && !Current.OnLink(U.IpToUint(d.PrimaryIp));
             copyIp.Enabled = hasIp;
-            connect.Enabled = hasIp && !d.UsesLaptopIp && !busyConnecting && Current != null && !wrongPort;
+            connect.Enabled = hasIp && !d.UsesLaptopIp && !busyConnecting && Current != null && !wrongPort && !needsCable;
             connect.Text = busyConnecting ? "Setting up laptop…" :
                 d != null && d.Key == connectedKey ? "Open web interface again" : ConnectLabel;
             connectHint.Text = wrongPort ? "Scan again on this adapter before connecting." :
                 hasIp && d.UsesLaptopIp ? "Your laptop already uses this IP, often on Wi-Fi. Turn Wi-Fi off or change the laptop’s IP first." :
+                needsCable ? WifiConnectNote :
                 hasIp && d.SameIpAs.Count > 0 ? "Another device uses this IP too. Unplug one first, or Connect may reach the wrong device." :
                 d != null && !hasIp && d.Dhcp ? "Waiting for DHCP. Connect the device to a DHCP network or use its maker’s tool to set an IP." :
+                Current != null && Current.Wifi ? "Connecting opens the device’s web page. Your Wi-Fi settings stay the same." :
                 ConnectNote;
         }
 
@@ -896,7 +904,7 @@ namespace IPFinder
             export.Enabled = snapshot.Count > 0;
             string total = DeviceCount(snapshot.Count);
             count.Text = filter.Text.Trim().Length == 0 ? total + " found" : grid.Rows.Count + " of " + total + " shown";
-            bool empty = grid.Rows.Count == 0;
+            bool empty = grid.Rows.Count == 0, wifi = Current != null && Current.Wifi;
             emptyTitle.Visible = emptyHelp.Visible = empty;
             if (!empty) return;
             emptyHelp.ForeColor = Theme.Muted;
@@ -908,21 +916,24 @@ namespace IPFinder
             else if (running)
             {
                 emptyTitle.Text = "Listening for devices…";
-                string warning = Current != null && !Current.Up ? "No cable detected. Plug into the device’s network port." : scanner.Warning;
+                string warning = Current != null && !Current.Up ? wifi ? "Wi-Fi disconnected. Join the network again in Windows." : "No cable detected. Plug into the device’s network port." : scanner.Warning;
                 emptyHelp.ForeColor = warning == null ? Theme.Muted : Theme.Error;
                 emptyHelp.Text = warning ?? (elapsed.TotalSeconds > 25 ?
+                    wifi ? "Still quiet. Some Wi-Fi networks, especially guest ones, stop devices from seeing each other." :
                     "Still quiet. Power-cycle the device or reconnect its cable so it announces its address." :
-                    scanner.Sweeping ? "Also checking common factory-default addresses…" : "Most devices show up within a few seconds.");
+                    scanner.Sweeping ? wifi ? "Checking the addresses on this Wi-Fi network…" : "Also checking common factory-default addresses…" : "Most devices show up within a few seconds.");
             }
             else if (state == ScanState.Done)
             {
                 emptyTitle.Text = "No devices found";
-                emptyHelp.Text = "Check the cable and PoE power. Then scan again and power-cycle the device while IP Finder is listening.";
+                emptyHelp.Text = wifi ? "This Wi-Fi network may stop devices from seeing each other. Try another network or plug in with a cable." :
+                    "Check the cable and PoE power. Then scan again and power-cycle the device while IP Finder is listening.";
             }
             else
             {
                 emptyTitle.Text = deviceTab.Text;
-                emptyHelp.Text = "1. Connect your laptop to the device via Ethernet. Provide PoE power if required.\n\n" +
+                emptyHelp.Text = "1. Connect your laptop to the device via Ethernet. Provide PoE power if required. " +
+                                 "To search a Wi-Fi network instead, join it in Windows first.\n\n" +
                                  "2. Select your network adapter and click " + DiscoverLabel + ".\n\n" +
                                  "3. If no device is detected, verify power and network connectivity.";
             }
@@ -931,14 +942,15 @@ namespace IPFinder
         void UpdateAll()
         {
             var cur = Current;
-            string port = cur != null ? cur.Name + " · " + cur.Description : blinking ? adapter.Text : "No Ethernet adapter";
+            string port = cur != null ? cur.Name + " · " + cur.Description : blinking ? adapter.Text :
+                          adapters.Count > 0 ? "Choose an adapter" : "No network adapter";
             if (adapter.Text != port) { adapter.Text = port; tips.SetToolTip(adapter, port); }
             adapter.Enabled = adapters.Count > 0 && !busyConnecting && !blinking && search == null &&
                               !scanner.Running && state != ScanState.Scanning && state != ScanState.Stopping;
             if (switchMode) { UpdateSwitch(cur); cur = Current; }
             else { UpdateActions(); UpdateResults(); info.Invalidate(); }
             bool up = cur != null && cur.Up;
-            link.Text = up ? "●   Ethernet connected" : "●   Ethernet disconnected";
+            link.Text = "●   " + (cur != null && cur.Wifi ? "Wi-Fi" : "Ethernet") + (up ? " connected" : " disconnected");
             link.ForeColor = up ? Theme.Live : Theme.Error;
             laptop.Text = "Local IP: " + (cur?.Ipv4 ?? "—");
             laptop.ForeColor = Theme.Muted;
@@ -992,6 +1004,11 @@ namespace IPFinder
                         // Reuse an existing on-link address (including link-local 169.254.x.x/16 for a link-local device).
                         bool sameNet = NetConfig.AlreadyReachable(ip, deviceMask == null ? null : mask, cur);
                         bool overlapsOther = false;
+                        if (cur.Wifi)
+                        {
+                            if (!cur.OnLink(U.IpToUint(ip))) throw new Exception(WifiConnectNote);
+                            sameNet = true;
+                        }
                         if (!sameNet)
                         {
                             HashSet<string> otherGw;
@@ -1137,8 +1154,10 @@ namespace IPFinder
         public void ResumeSweep() { }
         public static List<AdapterInfo> FakeAdapters()
         {
+            var wifi = new AdapterInfo { Id = "demo-wifi", Name = "Wi-Fi", Description = "Intel Wi-Fi 6E AX211", Mac = "00:E0:4C:68:01:03", Up = true, Wifi = true,
+                Addrs = new List<KeyValuePair<string, string>> { new KeyValuePair<string, string>("192.168.1.50", "255.255.255.0") } };
             return new List<AdapterInfo> { new AdapterInfo { Id = "demo", Name = "Ethernet", Description = "Realtek USB GbE", Mac = "00:E0:4C:68:01:02", Up = true, Speed = 1000000000,
-                Addrs = new List<KeyValuePair<string, string>> { new KeyValuePair<string, string>(NetConfig.AppliedIp ?? "169.254.83.17", "255.255.0.0") } } };
+                Addrs = new List<KeyValuePair<string, string>> { new KeyValuePair<string, string>(NetConfig.AppliedIp ?? "169.254.83.17", "255.255.0.0") } }, wifi };
         }
         static bool pending;
         public static string FakeConnect(string ip) { pending = true; var p = ip.Split('.'); return p[0] + "." + p[1] + "." + p[2] + "." + (int.Parse(p[3]) + 1); }

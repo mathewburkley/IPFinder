@@ -10,7 +10,7 @@ namespace IPFinder
 {
     static class Program
     {
-        public const string Version = "2.16";   // bump on every push, and add a CHANGELOG.md section (see AGENTS.md)
+        public const string Version = "2.17";   // bump on every push, and add a CHANGELOG.md section (see AGENTS.md)
         public const string DownloadPage = "https://github.com/mathewburkley/IPFinder/releases/latest";
 
         // Asks GitHub for the newest release. Returns its version (e.g. "2.6") when it's newer than
@@ -99,7 +99,7 @@ namespace IPFinder
                 }
                 catch
                 {
-                    MessageBox.Show("IP Finder needs administrator rights to listen on the Ethernet port.\n\nRun it again and choose Yes when Windows asks.", "IP Finder", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    MessageBox.Show("IP Finder needs administrator rights to listen for devices on the network.\n\nRun it again and choose Yes when Windows asks.", "IP Finder", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
                 return 0;
             }

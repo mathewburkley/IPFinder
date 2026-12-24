@@ -37,7 +37,7 @@ namespace IPFinder
 
         const string SwitchSteps =
             "1. Connect the Ethernet cable you want to trace to your laptop.\n\n" +
-            "2. Select your network adapter and click " + FindSwitchLabel + ". Discovery may take up to two minutes.\n\n" +
+            "2. Select your Ethernet adapter and click " + FindSwitchLabel + ". Discovery may take up to two minutes.\n\n" +
             "3. If no switch is detected, use Blink port light to locate the physical switch port.";
 
         void SetupSwitch()
@@ -87,7 +87,7 @@ namespace IPFinder
             if (search != null) { cancel.Cancel(); UpdateAll(); return; }
             RefreshAdapters();
             var a = Current;
-            if (a == null || !a.Up || blinking || scanner.Running) return;
+            if (a == null || !a.Up || a.Wifi || blinking || scanner.Running) return;
             cableId = a.Id;
             result = null;
             expanded = failed = searched = false;
@@ -146,7 +146,8 @@ namespace IPFinder
                 if (problem != null) { Log.Write("Blink: " + problem); ShowToast(problem, true); }
                 if (closeRequested) { BeginInvoke(new Action(Close)); return; }
             }
-            bool up = a != null && a.Up;
+            bool wifi = a != null && a.Wifi;
+            bool up = a != null && a.Up && !wifi;   // tracing a port needs a cable
             // The link drops on purpose while blinking, so that doesn't mean the cable was moved.
             if (!blinking && (!up || cableId != a.Id))
             {
@@ -172,7 +173,8 @@ namespace IPFinder
             bool disconnected = !up && !blinking;
             heading.ForeColor = disconnected || failed ? Theme.Error : found && result.IsBridge ? Theme.Live :
                   searched ? Theme.Warning : Theme.Ink;
-            heading.Text = disconnected ? "No Ethernet connection" :
+            heading.Text = wifi ? "Port Locator needs a cable" :
+                disconnected ? "No Ethernet connection" :
                 looking ? (cancel.IsCancellationRequested ? "Stopping…" : "Listening for a switch…") :
                 failed ? "Couldn't listen on this adapter" :
                 neighbour ? "Neighbour found · Switch unconfirmed" :
@@ -330,7 +332,7 @@ namespace IPFinder
         {
             RefreshAdapters();
             var a = Current;
-            if (a == null || !a.Up || search != null || cableId != a.Id) return;
+            if (a == null || !a.Up || a.Wifi || search != null || cableId != a.Id) return;
             if (NetConfig.Pending) { ShowToast("Press Restore first, so the laptop has its own network settings back.", true); return; }
             string warning = "IP Finder will restart your laptop's Ethernet adapter repeatedly for up to one minute. " +
                 "It waits five seconds after the link returns before restarting again.\n\n" +

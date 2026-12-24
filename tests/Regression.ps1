@@ -246,6 +246,18 @@ $adapter.Addrs.Add([Collections.Generic.KeyValuePair[string,string]]::new('169.2
 Assert-Result ($net::AlreadyReachable('169.254.22.7', $null, $adapter)) 'Link-local device reuses laptop link-local IP'
 Assert-Result (!$net::AlreadyReachable('192.0.2.10', $null, $adapter)) 'Normal device still needs temporary IP'
 
+# A Wi-Fi scan asks every address on the laptop's own network, capped at 1,022.
+function Get-Hosts([string]$ip, [string]$mask) {
+    $a = [Activator]::CreateInstance($app.GetType('IPFinder.AdapterInfo'))
+    if ($ip) { $a.Addrs.Add([Collections.Generic.KeyValuePair[string,string]]::new($ip, $mask)) }
+    return $a.NetworkHosts()
+}
+$hosts = @(Get-Hosts '192.0.2.77' '255.255.255.0')
+Assert-Result ($hosts.Count -eq 254 -and $hosts[0] -eq '192.0.2.1' -and $hosts[253] -eq '192.0.2.254') 'Wi-Fi scan covers the whole network'
+$hosts = @(Get-Hosts '10.20.30.45' '255.255.0.0')
+Assert-Result ($hosts.Count -eq 1022 -and $hosts[0] -eq '10.20.28.1' -and $hosts[1021] -eq '10.20.31.254') 'A large Wi-Fi network is cut down around the laptop'
+Assert-Result (@(Get-Hosts '192.0.2.77' '255.255.255.255').Count -eq 0 -and @(Get-Hosts $null $null).Count -eq 0) 'No Wi-Fi addresses to scan without a network'
+
 # The backup must describe the original settings, and Restore must recognise them.
 function New-Adapter([bool]$dhcp, [string[]]$ips, [string[]]$gateways) {
     $a = [Activator]::CreateInstance($app.GetType('IPFinder.AdapterInfo'))
@@ -284,7 +296,7 @@ Assert-Result (!$net::ConfirmedUnchanged(1, $static, $partial)) 'Keep backup aft
 # Blink needs the hardware ID behind an adapter. Look it up only: never restart anything here.
 $power = $app.GetType('IPFinder.AdapterPower')
 Assert-Result ($power::InstanceId('{00000000-0000-0000-0000-000000000000}') -eq $null) 'Unknown adapter has no hardware ID'
-foreach ($wired in $app.GetType('IPFinder.AdapterInfo')::ListWired()) {
+foreach ($wired in $app.GetType('IPFinder.AdapterInfo')::ListAdapters()) {
     Assert-Result ($power::InstanceId($wired.Id) -match '^[^"]+\\[^"]+$') "Hardware ID found for $($wired.Name)"
 }
 
@@ -321,6 +333,27 @@ try {
         $restore.GetType().GetMethod('OnClick', $instance).Invoke($restore, @([EventArgs]::Empty))
         Assert-Result (!$net::Pending -and $network.Text -eq 'Network settings unchanged' -and $local.Text -eq 'Local IP: 169.254.83.17') 'Restore returns to the original demo IP'
     }
+    # Wi-Fi is only used when the tech picks it. Connect then works on the Wi-Fi's own range and nowhere else.
+    $chosen = $form.GetField('selectedAdapterId', $instance)
+    Assert-Result ($chosen.GetValue($window) -eq 'demo') 'Ethernet is chosen automatically, never Wi-Fi'
+    $chosen.SetValue($window, 'demo-wifi')
+    $form.GetMethod('UpdateAll', $instance).Invoke($window, $null)
+    Assert-Result ($form.GetField('heading', $instance).GetValue($window).Text -eq 'Port Locator needs a cable') 'Port Locator asks for a cable on Wi-Fi'
+    Assert-Result (!$form.GetField('find', $instance).GetValue($window).Enabled -and !$form.GetField('blink', $instance).GetValue($window).Enabled) 'Port Locator stays off on Wi-Fi'
+    $form.GetMethod('SelectMode', $instance).Invoke($window, @($false))
+    $devices = $form.GetField('table', $instance).GetValue($window)
+    $deviceGrid = $form.GetField('grid', $instance).GetValue($window)
+    foreach ($case in @('192.168.1.64', $true), @('10.20.30.45', $false)) {
+        $devices.Clear()
+        $devices.Observe('02:00:00:00:00:21', $case[0], 'announce')
+        $deviceGrid.RefreshRows($devices.Snapshot(), '')
+        $form.GetMethod('UpdateAll', $instance).Invoke($window, $null)
+        Assert-Result ($deviceGrid.Selected.PrimaryIp -eq $case[0] -and $form.GetField('connect', $instance).GetValue($window).Enabled -eq $case[1]) "Wi-Fi Connect for $($case[0]) enabled: $($case[1])"
+    }
+    $devices.Clear()
+    $deviceGrid.RefreshRows($devices.Snapshot(), '')
+    $chosen.SetValue($window, 'demo')
+    $form.GetMethod('SelectMode', $instance).Invoke($window, @($true))
     $result = $form.GetField('result', $instance)
     $nameLine = $form.GetField('nameLine', $instance).GetValue($window)
     $portLine = $form.GetField('portLine', $instance).GetValue($window)
