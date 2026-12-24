@@ -519,6 +519,10 @@ namespace IPFinder
         public void Clear() { lock (L) { d.Clear(); version++; } }
         public bool IsOwnMac(string mac) { lock (L) return OwnMacs.Contains(mac); }
         public bool IsOwnIp(string ip) { lock (L) return OwnIps.Contains(ip); }
+        public bool StillAt(string mac, string ip)
+        {
+            lock (L) return d.TryGetValue(mac, out var device) && device.PrimaryIp == ip && !OwnIps.Contains(ip);
+        }
 
         public void SetOwn(IEnumerable<string> macs, IEnumerable<string> ips)
         {
@@ -1894,8 +1898,38 @@ namespace IPFinder
             public bool Running, Retry, Found;
         }
         static readonly Dictionary<string, Attempt> asked = new Dictionary<string, Attempt>();
+        static readonly Queue<Action> waiting = new Queue<Action>();
+        const int MaxWorkers = 8;
+        static int workers;
 
-        public static void Reset() { lock (asked) asked.Clear(); }   // new scan: ask again
+        public static void Reset()
+        {
+            lock (asked) { asked.Clear(); waiting.Clear(); }
+        }
+
+        // A busy site can reply with hundreds of devices at once. Share a small set of workers.
+        static void Enqueue(Action lookup)
+        {
+            lock (asked)
+            {
+                waiting.Enqueue(lookup);
+                if (workers >= MaxWorkers) return;
+                workers++;
+                ThreadPool.QueueUserWorkItem(_ =>
+                {
+                    while (true)
+                    {
+                        Action next;
+                        lock (asked)
+                        {
+                            if (waiting.Count == 0) { workers--; return; }
+                            next = waiting.Dequeue();
+                        }
+                        try { next(); } catch (Exception ex) { Log.Write("model lookup: " + ex.Message); }
+                    }
+                });
+            }
+        }
 
         // Ask in the background, once per device + address.
         public static void Start(Device dev, string ip, DeviceTable t, AdapterInfo adapter, bool afterConnect = false)
@@ -1911,7 +1945,18 @@ namespace IPFinder
                 if (attempt.Running) { attempt.Retry = true; return; }
                 attempt.Running = true;
             }
-            new Thread(() =>
+            // Stop or a new scan discards queued requests. A device can also move while waiting.
+            bool StillCurrent()
+            {
+                lock (asked)
+                {
+                    if (!asked.TryGetValue(key, out var current) || current != attempt) return false;
+                    if (t.StillAt(mac, ip)) return true;
+                    asked.Remove(key);
+                    return false;
+                }
+            }
+            Enqueue(() =>
             {
                 while (true)
                 {
@@ -1921,35 +1966,34 @@ namespace IPFinder
                     bool onvif = false;   // answered ONVIF = it's a camera (or video encoder)
                     try
                     {
-                    if (!Routes.UsesAdapter(ip, adapter.Index) ||
-                        (adapter.Wifi && NetConfig.OverlapsOtherSubnet(ip, "255.255.255.255", adapter.Id, out _)))
-                    {
-                        lock (asked) attempt.Running = false;
-                        return;
-                    }
-                    names.AddRange(Onvif(ip));
-                    onvif = names.Count > 0;
-                    if (location != null) Add(names, Upnp(location, ip));
-                    if (vendor.IndexOf("Axis", StringComparison.OrdinalIgnoreCase) >= 0) Add(names, Axis(ip));
-                    if (names.Count == 0) Add(names, Snmp(ip));
-                    if (names.Count == 0) Add(names, WebTitle(ip));
-                    Log.Write("identify " + ip + ": " + (names.Count > 0 ? string.Join(" | ", names) : "no answer"));
+                        if (!StillCurrent() || !Routes.UsesAdapter(ip, adapter.Index) ||
+                            (adapter.Wifi && NetConfig.OverlapsOtherSubnet(ip, "255.255.255.255", adapter.Id, out _)))
+                        {
+                            lock (asked) attempt.Running = false;
+                            return;
+                        }
+                        names.AddRange(Onvif(ip));
+                        onvif = names.Count > 0;
+                        if (location != null && StillCurrent()) Add(names, Upnp(location, ip));
+                        if (vendor.IndexOf("Axis", StringComparison.OrdinalIgnoreCase) >= 0 && StillCurrent()) Add(names, Axis(ip));
+                        if (names.Count == 0 && StillCurrent()) Add(names, Snmp(ip));
+                        if (names.Count == 0 && StillCurrent()) Add(names, WebTitle(ip));
+                        Log.Write("identify " + ip + ": " + (names.Count > 0 ? string.Join(" | ", names) : "no answer"));
                     }
                     catch (Exception ex) { Log.Write("identify " + ip + " failed: " + ex.Message); }
                     bool retry;
                     lock (asked)
                     {
-                        Attempt current;
-                        if (!asked.TryGetValue(key, out current) || current != attempt) return;
+                        if (!StillCurrent()) return;
                         attempt.Found = names.Count > 0;
                         retry = !attempt.Found && attempt.Retry;
                         if (!retry) attempt.Running = false;
+                        foreach (var n in names) t.Name(mac, n);
+                        if (onvif) t.Observe(mac, ip, "onvif");
                     }
-                    foreach (var n in names) t.Name(mac, n);
-                    if (onvif) t.Observe(mac, ip, "onvif");
                     if (!retry) return;
                 }
-            }) { IsBackground = true }.Start();
+            });
         }
 
         static void Add(List<string> names, string n) { if (!string.IsNullOrWhiteSpace(n)) names.Add(n.Trim()); }

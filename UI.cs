@@ -917,8 +917,8 @@ namespace IPFinder
             }
             if (a.Wifi && !a.Up) { ShowToast("Join the site's Wi-Fi network in Windows first, then scan.", true); return; }
             if (demo) table.SetOwn(new[] { a.Mac }, new string[0]); else RefreshOwnAddresses();
-            table.Clear();
             Identify.Reset();
+            table.Clear();
 
             scanAdapterId = a.Id;
             connectedKey = null;
@@ -945,6 +945,7 @@ namespace IPFinder
         {
             if (state != ScanState.Scanning) return;
             scanner.Stop();
+            Identify.Reset();
             table.Listening = false;
             state = ScanState.Stopping;
             UpdateAll();
@@ -969,7 +970,7 @@ namespace IPFinder
             if (changes != null)
             {
                 snapshot = changes;
-                if (!demo && scanAdapterId == selectedAdapterId)
+                if (!demo && state == ScanState.Scanning && scanAdapterId == selectedAdapterId)
                     foreach (var d in snapshot) Identify.Start(d, ReachableIp(d), table, Current);
                 grid.RefreshRows(snapshot, filter.Text);
             }
@@ -1252,6 +1253,7 @@ namespace IPFinder
             anim.Stop();
             Hide();
             scanner.Stop();
+            Identify.Reset();
             cancel?.Cancel();
             // Let the address check remove its temporary routes first. A shutdown clears those anyway.
             if (e.CloseReason != CloseReason.WindowsShutDown) scanner.PauseSweep(10000);

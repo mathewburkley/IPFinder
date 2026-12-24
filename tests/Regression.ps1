@@ -340,6 +340,20 @@ foreach ($wired in $app.GetType('IPFinder.AdapterInfo')::ListAdapters()) {
     Assert-Result ($power::InstanceId($wired.Id) -match '^[^"]+\\[^"]+$') "Hardware ID found for $($wired.Name)"
 }
 
+# Hold fake lookups open. Extra devices should queue up without sending any network requests.
+$identify = $app.GetType('IPFinder.Identify')
+$privateStatic = [Reflection.BindingFlags]'Static,NonPublic'
+$gate = [Threading.ManualResetEventSlim]::new($false)
+try {
+    $lookup = [Delegate]::CreateDelegate([Action], $gate, $gate.GetType().GetMethod('Wait', [type[]]@()))
+    $queue = $identify.GetMethod('Enqueue', $privateStatic)
+    1..100 | ForEach-Object { $queue.Invoke($null, @($lookup)) }
+    $waiting = $identify.GetField('waiting', $privateStatic).GetValue($null)
+    Assert-Result ($identify.GetField('workers', $privateStatic).GetValue($null) -eq 8 -and $waiting.Count -ge 92) 'At most eight model lookups run together'
+    $identify::Reset()
+    Assert-Result ($waiting.Count -eq 0) 'Stop discards waiting model lookups'
+} finally { $identify::Reset(); $gate.Set() }
+
 # A switch's advertised chassis MAC can differ from the Ethernet frame's source.
 $switchInfo = $app.GetType('IPFinder.SwitchInfo')
 [byte[]]$lldp = 1,128,194,0,0,14, 2,0,0,0,0,1, 136,204, 2,7,4,2,0,0,0,0,3,
