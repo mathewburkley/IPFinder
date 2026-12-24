@@ -279,6 +279,28 @@ try {
         $down = $grid.FirstDisplayedScrollingRowIndex
         $wheel.Invoke($strip, @([Windows.Forms.MouseEventArgs]::new('None',0,8,75,120)))
         Assert-Result (($down -gt 0 -or [Windows.Forms.SystemInformation]::MouseWheelScrollLines -eq 0) -and $grid.FirstDisplayedScrollingRowIndex -eq 0) "Scrollbar wheel returns to the same row at $size"
+
+        # Drag one pixel at a time in both directions, including back to the start.
+        $grid.FirstDisplayedScrollingRowIndex = 25
+        $strip.GetType().GetMethod('FollowTarget', $methods).Invoke($strip, @($null, [EventArgs]::Empty))
+        $thumb = $strip.GetType().GetMethod('Thumb', $methods).Invoke($strip, $null)
+        $y = $thumb.Top + 5
+        $strip.GetType().GetMethod('OnMouseDown', $methods).Invoke($strip, @([Windows.Forms.MouseEventArgs]::new('Left',1,8,$y,0)))
+        $drag = $strip.GetType().GetMethod('OnMouseMove', $methods)
+        $positions = @{}
+        foreach ($delta in 1,2,3,4,5,0,-1,-2,-3,-4,-5,0) {
+            $drag.Invoke($strip, @([Windows.Forms.MouseEventArgs]::new('Left',0,8,($y+$delta),0)))
+            $offset = $grid.FirstDisplayedScrollingRowIndex - 25
+            if ($delta -gt 0) { $positions[$delta] = $offset }
+            elseif ($delta -eq 0) { Assert-Result ($offset -eq 0) "Dragging back leaves no row drift at $size" }
+            else { Assert-Result ($offset -eq -$positions[(-$delta)]) "Drag moves equal rows at $delta pixels at $size" }
+        }
+        Assert-Result ($positions[5] -gt 0) "Dragging moves the list at $size"
+        $drag.Invoke($strip, @([Windows.Forms.MouseEventArgs]::new('Left',0,8,($strip.Height+10),0)))
+        Assert-Result ($grid.Rows[99].Displayed -and $grid.GetRowDisplayRectangle(99,$false).Bottom -le $grid.Height) "Dragging to the end shows the complete last row at $size"
+        $drag.Invoke($strip, @([Windows.Forms.MouseEventArgs]::new('Left',0,8,0,0)))
+        Assert-Result ($grid.FirstDisplayedScrollingRowIndex -eq 0) "Dragging to the top shows the first row at $size"
+        $strip.GetType().GetMethod('OnMouseCaptureChanged', $methods).Invoke($strip, @([EventArgs]::Empty))
     }
 }
 finally { $grid.Dispose() }

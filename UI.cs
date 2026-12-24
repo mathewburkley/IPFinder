@@ -265,6 +265,7 @@ namespace IPFinder
         readonly Action<int> scrollTo;   // moves the content to a position
         ScrollInfo now;
         int grab = -1;                   // while dragging: how far down the thumb the mouse took hold
+        int dragStart, startPosition;
         public int HeaderHeight;         // leaves room beside a table's heading row
         public Action<MouseEventArgs> Wheel;
 
@@ -324,7 +325,13 @@ namespace IPFinder
         void DragTo(int y)
         {
             var thumb = Thumb();
-            if (!thumb.IsEmpty) ScrollBy((int)((long)(y - grab - thumb.Y) * Range / (Track - thumb.Height)));
+            if (thumb.IsEmpty) return;
+            // Measure from the start of the drag. The grid rounds to whole rows, so
+            // measuring from the last rounded position would accumulate an error.
+            int travel = Track - thumb.Height, top = y - grab - HeaderHeight;
+            int position = top <= 0 ? now.Min : top >= travel ? now.Min + Range :
+                startPosition + (int)Math.Round((double)(y - dragStart) * Range / travel);
+            ScrollBy(position - now.Pos);
         }
 
         protected override void OnMouseDown(MouseEventArgs e)
@@ -333,6 +340,8 @@ namespace IPFinder
             if (e.Button != MouseButtons.Left || thumb.IsEmpty) return;
             bool onThumb = e.Y >= thumb.Top && e.Y < thumb.Bottom;
             grab = onThumb ? e.Y - thumb.Top : thumb.Height / 2;
+            dragStart = thumb.Top + grab;
+            startPosition = now.Pos;
             if (!onThumb) DragTo(e.Y);   // a click on the track jumps there
             Invalidate();
         }

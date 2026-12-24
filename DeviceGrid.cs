@@ -67,7 +67,11 @@ namespace IPFinder
         {
             if (Rows.Count == 0) return;
             int height = Rows[0].Height;
-            FirstDisplayedScrollingRowIndex = Math.Min(Rows.Count - 1, (y + height - 1) / height);
+            // Use the nearest row in either direction. At the bottom round up
+            // so a partly visible last row comes fully into view.
+            int bottom = VerticalScrollBar.Maximum - VerticalScrollBar.LargeChange + 1;
+            int row = y >= bottom ? (y + height - 1) / height : (int)Math.Round((double)y / height);
+            FirstDisplayedScrollingRowIndex = Math.Min(Rows.Count - 1, row);
         }
 
         void AddColumn(string title, float weight, int minWidth)
