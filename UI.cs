@@ -1181,6 +1181,7 @@ namespace IPFinder
             new Thread(() =>
             {
                 string msg; bool err = false;
+                NetConfig.AddressChange change = null;
                 try
                 {
                     if (demo)
@@ -1221,12 +1222,12 @@ namespace IPFinder
                             var mine = NetConfig.PickIp(ip, mask, cur, avoid);
                             if (mine == null) throw new Exception("Couldn't find a free address next to " + ip);
                             if (!table.StillAt(key, ip, a)) throw new Exception(changed);
-                            var e2 = NetConfig.Apply(cur, mine, mask);
+                            var e2 = NetConfig.Apply(cur, mine, mask, out change);
                             if (e2 != null) throw new Exception(e2);
                             table.AddOwnIp(mine);
                             NetConfig.AppliedFor = ip;
                             if (!NetConfig.WaitForAddress(a.Id, mine, 10000))
-                                throw new Exception("The temporary IP didn't appear. Press Restore to check your settings.");
+                                throw new Exception("The temporary IP didn't appear.");
                         }
                         if (closeRequested) msg = "";
                         else
@@ -1243,7 +1244,19 @@ namespace IPFinder
                         }
                     }
                 }
-                catch (Exception ex) { msg = ex.Message; err = true; Log.Write("connect failed: " + ex); }
+                catch (Exception ex)
+                {
+                    msg = ex.Message;
+                    err = true;
+                    Log.Write("connect failed: " + ex);
+                    if (change != null)
+                    {
+                        var problem = change.Undo();
+                        msg += problem == null ? " Previous Ethernet settings restored." :
+                            " " + problem + " The backup was kept. Press Restore to try again.";
+                        Log.Write(msg);
+                    }
+                }
                 finally { scanner.ResumeSweep(); }
                 try
                 {
@@ -1252,6 +1265,7 @@ namespace IPFinder
                         busyConnecting = false;
                         if (closeRequested) { Close(); return; }
                         RefreshAdapters();
+                        if (change != null) RefreshOwnAddresses();
                         if (wifiChanged) { UpdateAll(); return; }
                         if (!err) connectedKey = key;
                         // Now the laptop is on the device's range, so it can ask the device what model it is.

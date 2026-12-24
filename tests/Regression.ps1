@@ -433,6 +433,22 @@ $partial.Id = $static.Id
 $partial.Index = $static.Index
 Assert-Result (!$net::ConfirmedUnchanged(1, $static, $partial)) 'Keep backup after a partial address change'
 
+# Simulate a route failure after Apply. Check what is safe to undo without running netsh.
+$temporary = New-Adapter $false @('198.51.100.65') @()
+$temporary.Id = $static.Id
+$temporary.Index = $static.Index
+$changeType = $app.GetType('IPFinder.NetConfig+AddressChange')
+$change = [Activator]::CreateInstance($changeType, [object[]]@($static, '198.51.100.65', '255.255.255.0', 'test-backup'))
+Assert-Result ($change.CanUndo($temporary) -and $change.CanUndo($static)) 'Undo accepts our temporary IP or the settings already restored'
+Assert-Result (!$change.CanUndo($partial) -and !$change.CanUndo($null)) 'Undo leaves a missing or externally changed adapter alone'
+$temporary.Id = 'other-adapter'
+Assert-Result (!$change.CanUndo($temporary)) 'An interface index reused on another adapter cannot authorize Undo'
+$temporary.Id = $static.Id
+$retry = [Activator]::CreateInstance($changeType, [object[]]@($temporary, '203.0.113.65', '255.255.255.0', $null))
+Assert-Result (!$retry.NewBackup -and $retry.Before.Ipv4 -eq '198.51.100.65') 'A second Connect keeps the earlier working IP and its original backup'
+$temporary.Gateways.Add('198.51.100.1')
+Assert-Result (!$change.CanUndo($temporary)) 'Undo refuses to overwrite a new gateway'
+
 # Blink needs the hardware ID behind an adapter. Look it up only: never restart anything here.
 $power = $app.GetType('IPFinder.AdapterPower')
 Assert-Result ($power::InstanceId('{00000000-0000-0000-0000-000000000000}') -eq $null) 'Unknown adapter has no hardware ID'

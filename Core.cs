@@ -2597,11 +2597,47 @@ namespace IPFinder
                    SameSettings(SettingsLines(before), now);
         }
 
-        public static string Apply(AdapterInfo a, string ip, string mask)
+        // Restore on exit uses the original backup. A failed Connect should undo only
+        // its own change, even when another camera was already connected.
+        public sealed class AddressChange
         {
+            public readonly AdapterInfo Before;
+            public readonly string NewBackup;
+            readonly string ip, mask;
+            readonly string oldIp = AppliedIp, oldTarget = AppliedFor, oldId = appliedId;
+
+            public AddressChange(AdapterInfo before, string ip, string mask, string newBackup)
+            {
+                Before = before;
+                this.ip = ip;
+                this.mask = mask;
+                NewBackup = newBackup;
+            }
+
+            public bool CanUndo(AdapterInfo current)
+            {
+                if (current == null || current.Id != Before.Id || current.Index < 0) return false;
+                return SameSettings(SettingsLines(Before), current) ||
+                       (!current.Dhcp && current.Gateways.Count == 0 && current.Addrs.Count == 1 &&
+                        current.Ipv4 == ip && current.Addrs[0].Value == mask);
+            }
+
+            public string Undo()
+            {
+                var error = RestoreOne(NewBackup, this);
+                if (error == null) { AppliedIp = oldIp; AppliedFor = oldTarget; appliedId = oldId; }
+                return error;
+            }
+        }
+
+        public static string Apply(AdapterInfo a, string ip, string mask, out AddressChange change)
+        {
+            change = null;
             // Finding a free IP can take a while. Save the settings just before changing them.
-            a = AdapterInfo.Refresh(a.Id);
-            if (a == null || a.Index < 0) return "Can't read the adapter's settings. Check the adapter and try again.";
+            var current = AdapterInfo.Refresh(a.Id);
+            if (current == null || !current.Up || current.Index < 0 || current.Index != a.Index || current.Ipv4 != a.Ipv4)
+                return "The Ethernet connection changed. Check the adapter and try again.";
+            a = current;
             string createdBackup;
             try { createdBackup = Save(a); } catch (Exception ex) { return "Couldn't save current settings: " + ex.Message; }
             int rc = Netsh("interface ipv4 set address name=" + a.Index + " source=static address=" + ip + " mask=" + mask);
@@ -2616,6 +2652,7 @@ namespace IPFinder
                 }
                 return "Couldn't confirm the address change. The backup was kept. Press Restore to check your settings.";
             }
+            change = new AddressChange(a, ip, mask, createdBackup);
             AppliedIp = ip;
             appliedId = a.Id;
             return null;
@@ -2634,19 +2671,21 @@ namespace IPFinder
             return errors.Count == 0 ? null : string.Join(" ", errors);
         }
 
-        static string RestoreOne(string file)
+        static string RestoreOne(string file, AddressChange change = null)
         {
             try
             {
-                var lines = File.ReadAllLines(file);
+                var lines = change == null ? File.ReadAllLines(file) : SettingsLines(change.Before).ToArray();
                 Func<string, string> get = k => lines.Where(l => l.StartsWith(k + "=")).Select(l => l.Substring(k.Length + 1)).FirstOrDefault();
                 var addrs = lines.Where(l => l.StartsWith("addr=")).Select(l => l.Substring(5)).ToList();
                 var gw = get("gw");
                 // Look the adapter up by its ID. Don't fall back to the saved index number:
                 // Windows can give that number to a different adapter after this one is unplugged.
-                if (get("restarting") == "1") AdapterPower.TurnOn(get("id"));   // stopped halfway through a restart
-                var cur = AdapterInfo.Refresh(get("id"));
-                if (cur == null || cur.Index < 0) return "Plug in " + (get("name") ?? "the adapter") + " to restore its settings.";
+                string id = change?.Before.Id ?? get("id");
+                if (get("restarting") == "1") AdapterPower.TurnOn(id);   // stopped halfway through a restart
+                var cur = AdapterInfo.Refresh(id);
+                if (cur == null || cur.Index < 0) return "Plug in " + (change?.Before.Name ?? get("name") ?? "the adapter") + " to restore its settings.";
+                if (change != null && !change.CanUndo(cur)) return "Ethernet settings changed again. Check them before restoring.";
                 int idx = cur.Index;
 
                 if (SameSettings(lines, cur)) Log.Write("adapter already has its original settings");
@@ -2677,9 +2716,15 @@ namespace IPFinder
                             return "Couldn't restore gateway " + gateway + ". The backup was kept.";
                     }
                 }
-                File.Delete(file);
+                if (change != null)
+                {
+                    var after = AdapterInfo.Refresh(id);
+                    if (after == null || !SameSettings(lines, after)) return "Windows hasn't confirmed the previous Ethernet settings.";
+                }
+                // A second Connect reuses the original backup. Leave it for Restore or exit.
+                if (file != null) File.Delete(file);
                 RefreshPending();
-                if (get("id") == appliedId) { AppliedIp = null; AppliedFor = null; appliedId = null; }
+                if (id == appliedId) { AppliedIp = null; AppliedFor = null; appliedId = null; }
                 return null;
             }
             catch (Exception ex) { return ex.Message; }
