@@ -1354,7 +1354,6 @@ namespace IPFinder
         [DllImport("iphlpapi.dll", ExactSpelling = true)]
         static extern int SendARP(uint destIp, uint srcIp, byte[] mac, ref uint len);
 
-        static volatile bool useSrc = true;
         static int logged;
 
         static uint ToNet(string ip) { return BitConverter.ToUInt32(IPAddress.Parse(ip).GetAddressBytes(), 0); }
@@ -1364,8 +1363,8 @@ namespace IPFinder
             try
             {
                 var mac = new byte[6]; uint len = 6;
-                int r = SendARP(ToNet(ip), useSrc && src != null ? ToNet(src) : 0, mac, ref len);
-                if (r == 87 && useSrc) { useSrc = false; Log.Write("SendARP: source IP rejected, retrying without it"); len = 6; r = SendARP(ToNet(ip), 0, mac, ref len); }
+                // Never retry a rejected source through a different adapter.
+                int r = SendARP(ToNet(ip), src != null ? ToNet(src) : 0, mac, ref len);
                 if (r == 0 && len == 6 && mac.Any(x => x != 0)) return U.Mac(mac, 0);
                 if (Interlocked.Increment(ref logged) <= 3) Log.Write("SendARP " + ip + " -> " + r);
             }
@@ -1377,6 +1376,15 @@ namespace IPFinder
     // ------------------------------------------------------------------ temporary on-link routes (removed afterwards)
     static class Routes
     {
+        [DllImport("iphlpapi.dll")] static extern int GetBestInterface(uint destination, out int index);
+
+        // The browser uses Windows' route, even if discovery used a different adapter.
+        public static bool UsesAdapter(string ip, int index)
+        {
+            uint destination = BitConverter.ToUInt32(IPAddress.Parse(ip).GetAddressBytes(), 0);
+            return index >= 0 && GetBestInterface(destination, out int best) == 0 && best == index;
+        }
+
         public static bool Add(string prefix, int ifIndex)
         {
             string o;
@@ -1890,9 +1898,9 @@ namespace IPFinder
         public static void Reset() { lock (asked) asked.Clear(); }   // new scan: ask again
 
         // Ask in the background, once per device + address.
-        public static void Start(Device dev, string ip, DeviceTable t, bool afterConnect = false)
+        public static void Start(Device dev, string ip, DeviceTable t, AdapterInfo adapter, bool afterConnect = false)
         {
-            if (dev.Mac == null || ip == null) return;
+            if (dev.Mac == null || ip == null || adapter == null) return;
             string mac = dev.Mac, vendor = dev.Vendor ?? "", key = mac + " " + ip;
             Attempt attempt;
             lock (asked)
@@ -1913,6 +1921,12 @@ namespace IPFinder
                     bool onvif = false;   // answered ONVIF = it's a camera (or video encoder)
                     try
                     {
+                    if (!Routes.UsesAdapter(ip, adapter.Index) ||
+                        (adapter.Wifi && NetConfig.OverlapsOtherSubnet(ip, "255.255.255.255", adapter.Id, out _)))
+                    {
+                        lock (asked) attempt.Running = false;
+                        return;
+                    }
                     names.AddRange(Onvif(ip));
                     onvif = names.Count > 0;
                     if (location != null) Add(names, Upnp(location, ip));

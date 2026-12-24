@@ -970,7 +970,7 @@ namespace IPFinder
             {
                 snapshot = changes;
                 if (!demo && scanAdapterId == selectedAdapterId)
-                    foreach (var d in snapshot) Identify.Start(d, ReachableIp(d), table);
+                    foreach (var d in snapshot) Identify.Start(d, ReachableIp(d), table, Current);
                 grid.RefreshRows(snapshot, filter.Text);
             }
             UpdateAll();
@@ -981,7 +981,8 @@ namespace IPFinder
         {
             var a = Current;
             if (a == null || d.PrimaryIp == null || d.UsesLaptopIp) return null;
-            return a.Up && NetConfig.AlreadyReachable(d.PrimaryIp, a.Wifi ? d.Mask : null, a) ? d.PrimaryIp : null;
+            if (a.Wifi) return WifiProblem(a, d) == null ? d.PrimaryIp : null;
+            return a.Up && a.OnLink(U.IpToUint(d.PrimaryIp)) ? d.PrimaryIp : null;
         }
 
 
@@ -997,20 +998,29 @@ namespace IPFinder
 
         // Connect never changes the Wi-Fi settings: that would cut the laptop off from the Wi-Fi network.
         const string WifiConnectNote = "This device is on a different range from your Wi-Fi. Plug into it with a cable to connect.";
+        const string RouteWarning = "Another adapter may reach this IP. Disconnect the other network and scan again.";
+
+        string WifiProblem(AdapterInfo a, Device d)
+        {
+            if (!a.Up || !NetConfig.AlreadyReachable(d.PrimaryIp, d.Mask, a)) return WifiConnectNote;
+            uint target = U.IpToUint(d.PrimaryIp);
+            if (adapters.Any(other => other.Up && other.Id != a.Id && other.OnLink(target))) return RouteWarning;
+            return null;
+        }
 
         void UpdateActions()
         {
             var d = grid.Selected;
             bool hasIp = d?.PrimaryIp != null;
             bool wrongPort = scanAdapterId != null && selectedAdapterId != scanAdapterId;
-            bool needsCable = hasIp && Current != null && Current.Wifi && ReachableIp(d) == null;
+            string wifiProblem = hasIp && Current != null && Current.Wifi ? WifiProblem(Current, d) : null;
             copyIp.Enabled = hasIp;
-            connect.Enabled = hasIp && !d.UsesLaptopIp && !busyConnecting && Current != null && !wrongPort && !needsCable;
+            connect.Enabled = hasIp && !d.UsesLaptopIp && !busyConnecting && Current != null && !wrongPort && wifiProblem == null;
             connect.Text = busyConnecting ? "Setting up laptop…" :
                 d != null && d.Key == connectedKey ? "Open web interface again" : ConnectLabel;
             connectHint.Text = wrongPort ? "Scan again on this adapter before connecting." :
                 hasIp && d.UsesLaptopIp ? "Your laptop already uses this IP, often on Wi-Fi. Turn Wi-Fi off or change the laptop’s IP first." :
-                needsCable ? WifiConnectNote :
+                wifiProblem != null ? wifiProblem :
                 hasIp && d.SameIpAs.Count > 0 ? "Another device uses this IP too. Unplug one first, or Connect may reach the wrong device." :
                 d != null && !hasIp && d.Dhcp ? "Waiting for DHCP. Connect the device to a DHCP network or use its maker’s tool to set an IP." :
                 Current != null && Current.Wifi ? "Connecting opens the device’s web page. Your Wi-Fi settings stay the same." :
@@ -1116,6 +1126,7 @@ namespace IPFinder
             var ip = dev == null ? null : dev.PrimaryIp;
             var a = Current;
             if (ip == null || dev.UsesLaptopIp || a == null || a.Id != scanAdapterId || busyConnecting) return;
+            if (a.Wifi && WifiProblem(a, dev) != null) return;
             busyConnecting = true;
             UpdateAll();
             var avoid = table.AllKnownIps();   // includes gateways reported by any device on the switch
@@ -1140,6 +1151,13 @@ namespace IPFinder
                     {
                         var cur = AdapterInfo.Refresh(a.Id);
                         if (cur == null || !cur.Up) throw new Exception("The adapter disconnected. Reconnect and scan again.");
+                        // Include hidden virtual and VPN adapters here, and recheck after the browser port tests.
+                        void CheckRoute()
+                        {
+                            if (!Routes.UsesAdapter(ip, cur.Index) ||
+                                (a.Wifi && NetConfig.OverlapsOtherSubnet(ip, "255.255.255.255", cur.Id, out _)))
+                                throw new Exception(RouteWarning);
+                        }
                         // Only Ethernet may need a temporary address. On Wi-Fi both ends must already agree.
                         var mask = a.Wifi ? deviceMask : NetConfig.LaptopMask(ip, deviceMask, cur.Id);
                         bool overlapsOther = false;
@@ -1163,8 +1181,10 @@ namespace IPFinder
                         if (closeRequested) msg = "";
                         else
                         {
+                            CheckRoute();
                             bool up = NetConfig.Ping(ip);
                             string url = NetConfig.WebAddress(ip);
+                            CheckRoute();
                             // Skip the browser if the user closed the app meanwhile: the settings are about to be restored.
                             if (!closeRequested) Process.Start("explorer.exe", "\"" + url + "\"");   // explorer opens the browser without admin rights
                             msg = up ? "Connected. Opening " + url + " in your browser." : ip + " isn't answering ping yet. Opening the browser anyway.";
@@ -1183,7 +1203,7 @@ namespace IPFinder
                         if (!err) connectedKey = key;
                         RefreshAdapters();
                         // Now the laptop is on the device's range, so it can ask the device what model it is.
-                        if (!err && !demo) Identify.Start(dev, ip, table, afterConnect: true);
+                        if (!err && !demo) Identify.Start(dev, ReachableIp(dev), table, Current, afterConnect: true);
                         ShowToast(msg, err);
                         UpdateAll();
                     }));

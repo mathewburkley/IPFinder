@@ -405,6 +405,15 @@ try {
         $reachable = $form.GetMethod('ReachableIp', $instance).Invoke($window, @($deviceGrid.Selected))
         Assert-Result (([bool]$reachable -eq $case[1]) -and ($form.GetField('connect', $instance).GetValue($window).Enabled -eq $case[1])) "Wi-Fi Connect and model lookup respect device mask $($case[0])"
     }
+    $ports = $form.GetField('adapters', $instance).GetValue($window)
+    $ethernet = $ports[0]
+    $ethernet.Addrs.Add([Collections.Generic.KeyValuePair[string,string]]::new('192.168.1.109','255.255.255.0'))
+    $form.GetMethod('UpdateAll', $instance).Invoke($window, $null)
+    $reachable = $form.GetMethod('ReachableIp', $instance).Invoke($window, @($deviceGrid.Selected))
+    Assert-Result (!$reachable -and !$form.GetField('connect', $instance).GetValue($window).Enabled -and $form.GetField('connectHint', $instance).GetValue($window).Text.Contains('Another adapter')) 'An overlapping Ethernet network blocks Wi-Fi Connect and automatic model lookup'
+    $ethernet.Addrs.RemoveAt(1)
+    $form.GetMethod('UpdateAll', $instance).Invoke($window, $null)
+    Assert-Result ($form.GetField('connect', $instance).GetValue($window).Enabled) 'Unrelated Ethernet subnet is safe'
     $form.GetField('scanAdapterId', $instance).SetValue($window, 'demo-wifi')
     $form.GetMethod('OnConnect', $instance).Invoke($window, @($deviceGrid.Selected))
     $wait = [Diagnostics.Stopwatch]::StartNew()
