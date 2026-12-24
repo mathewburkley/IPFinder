@@ -294,6 +294,12 @@ $adapter.Addrs.Add([Collections.Generic.KeyValuePair[string,string]]::new('169.2
 Assert-Result ($net::AlreadyReachable('169.254.22.7', $null, $adapter)) 'Link-local device reuses laptop link-local IP'
 Assert-Result (!$net::AlreadyReachable('192.0.2.10', $null, $adapter)) 'Normal device still needs temporary IP'
 
+# Ask the Windows routing table about loopback only. This sends no traffic.
+$route = $app.GetType('IPFinder.Routes')
+$loopback = [Net.NetworkInformation.NetworkInterface]::LoopbackInterfaceIndex
+Assert-Result ($route::UsesAdapter('127.0.0.1', $loopback) -and !$route::UsesAdapter('127.0.0.1', ($loopback + 1))) 'Wrong outgoing interface rejected'
+Assert-Result ($move.StillAt($first, '192.0.2.65') -and !$move.StillAt($first, '192.0.2.64')) 'A pending connection cannot use the previous camera IP'
+
 # A Wi-Fi scan asks every address on the laptop's own network, capped at 1,022.
 function Get-Hosts([string]$ip, [string]$mask) {
     $a = [Activator]::CreateInstance($app.GetType('IPFinder.AdapterInfo'))
@@ -491,7 +497,8 @@ try {
     $wlan = $app.GetType('IPFinder.WifiCards')
     try {
         $wlan::Changed = $true   # another network even though the adapter, address and mask all match
-        $form.GetMethod('CheckWifi', $instance).Invoke($window, $null)
+        $canSave = $form.GetMethod('CheckTicks', $instance).Invoke($window, $null)
+        Assert-Result (!$canSave) 'A pending export cannot save results from the previous Wi-Fi network'
         Assert-Result (!$deviceGrid.Rows.Count -and !$form.GetField('connect', $instance).GetValue($window).Enabled -and !$form.GetField('export', $instance).GetValue($window).Enabled) 'Changed Wi-Fi clears results, Connect and Export even on the same subnet'
     } finally { $wlan::Changed = $false }
     $devices.Clear()

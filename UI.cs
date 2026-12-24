@@ -758,6 +758,8 @@ namespace IPFinder
 
         bool CheckTicks()
         {
+            if (scannedWifi != null) RefreshAdapters();   // the network can change while Save is open
+            if (wifiChanged) return false;
             if (!grid.NeedsRetick) return true;
             ShowToast("A ticked IP no longer identifies one device. Tick the devices you want to export again.", true);
             return false;
@@ -1198,6 +1200,8 @@ namespace IPFinder
                         {
                             if (a.Wifi && !a.SameWifi(AdapterInfo.Refresh(a.Id)))
                                 throw new Exception("Wi-Fi changed. Scan again before connecting.");
+                            if (dev.Mac != null && !table.StillAt(dev.Mac, ip))
+                                throw new Exception("The device address changed. Check its current IP before connecting.");
                             if (!Routes.UsesAdapter(ip, cur.Index) ||
                                 (a.Wifi && NetConfig.OverlapsOtherSubnet(ip, "255.255.255.255", cur.Id, out _)))
                                 throw new Exception(RouteWarning);
@@ -1227,6 +1231,7 @@ namespace IPFinder
                         {
                             CheckRoute();
                             bool up = NetConfig.Ping(ip);
+                            CheckRoute();
                             string url = NetConfig.WebAddress(ip);
                             CheckRoute();
                             // Skip the browser if the user closed the app meanwhile: the settings are about to be restored.
