@@ -87,7 +87,7 @@ $earlyProxy.Observe($router, '192.0.2.1', 'ip')
 $twoReplies = New-TestTable
 $twoReplies.Observe($router, '198.51.100.64', 'arpscan')
 $twoReplies.Observe($router, '198.51.100.65', 'arpreply')
-Assert-Result (!$twoReplies.Snapshot()[0].PrimaryIp -and !$twoReplies.AllKnownIps().Count) 'Two conflicting ARP replies alone prove neither address'
+Assert-Result (!$twoReplies.Snapshot().Count -and !$twoReplies.AllKnownIps().Count) 'Two conflicting ARP replies alone prove neither address'
 $twoReplies.Observe($router, '192.0.2.1', 'announce')
 
 # Without packet capture, repeat ONVIF replies should still follow a camera by MAC.
@@ -99,6 +99,34 @@ $names.Add('Test camera')
 $id = $analyzer::ReplyIdentity('<w:MessageID>uuid:random</w:MessageID><w:Address>urn:uuid:cam-a</w:Address>', 'onvif', $names)
 $id2 = $analyzer::ReplyIdentity("USN: uuid:cam-b::upnp:rootdevice", 'ssdp', $names)
 Assert-Result ($id -eq 'uuid:cam-a' -and $id2 -eq 'uuid:cam-b') 'Match device IDs, not discovery message IDs'
+# The camera can answer before the router reveals its own address. Even repeat
+# replies from one IP don't prove the MAC belongs to the camera.
+$socketProxy = New-TestTable
+foreach ($repeat in 1..2) {
+    $socketProxy.DiscoveryReply($link, $router, '192.0.2.64', 'onvif', $names, $null, $id)
+}
+$socketProxy.DiscoveryReply($link, $router, '192.0.2.64', 'ssdp', $names, 'http://192.0.2.64/info', $id2)
+$socketProxy.Observe($router, '192.0.2.65', 'arpscan')
+Assert-Result (!$socketProxy.StillAt($router, '192.0.2.64')) 'Another ARP answer invalidates the tentative camera MAC'
+$socketProxy.Observe($router, '192.0.2.1', 'announce')
+$socketRows = $socketProxy.Snapshot()
+$routerRow = $socketRows | Where-Object Mac -eq $router
+$cameraRow = $socketRows | Where-Object PrimaryIp -eq '192.0.2.64'
+Assert-Result ($socketRows.Count -eq 2 -and $routerRow.PrimaryIp -eq '192.0.2.1' -and !$routerRow.OtherIps.Count -and !$routerRow.Names.Count -and !$routerRow.Location) 'A late gateway announcement leaves no camera details on the router'
+Assert-Result (!$cameraRow.Mac -and $cameraRow.Names.Contains('Test camera') -and $cameraRow.Methods.Contains('ssdp')) 'Keep the camera by IP until its own MAC is known'
+$socketProxy.Observe($first, '192.0.2.64', 'announce')
+$cameraRow = $socketProxy.Snapshot() | Where-Object Mac -eq $first
+Assert-Result ($socketProxy.Snapshot().Count -eq 2 -and $cameraRow.Names.Contains('Test camera') -and $cameraRow.Location -eq 'http://192.0.2.64/info') 'The real camera inherits its discovery details'
+$secondary = New-TestTable
+$secondary.DiscoveryReply($link, $router, '192.0.2.64', 'onvif', $names, $null, $id)
+$secondary.Observe($router, '192.0.2.2', 'arp')
+$otherRouter = $secondary.Snapshot() | Where-Object Mac -eq $router
+Assert-Result ($otherRouter.PrimaryIp -eq '192.0.2.2' -and !$otherRouter.OtherIps.Count -and !$otherRouter.Names.Count) 'A secondary router can identify itself without being the default gateway'
+$arpBeforeMove = New-TestTable
+$arpBeforeMove.DiscoveryReply($link, $first, '192.0.2.64', 'onvif', $names, $null, $id)
+$arpBeforeMove.Observe($first, '192.0.2.65', 'arpreply')
+$arpBeforeMove.DiscoveryReply($link, $first, '192.0.2.65', 'onvif', $names, $null, $id)
+Assert-Result ($arpBeforeMove.Snapshot().Count -eq 1 -and $arpBeforeMove.StillAt($first, '192.0.2.64')) 'An ARP reply before the matching camera ID still waits for the quiet period'
 $move = New-TestTable
 $move.Observe($first, '192.0.2.64', 'arpscan')
 $move.DiscoveryReply($link, $first, '192.0.2.64', 'onvif', $names, $null, $id)
@@ -126,6 +154,7 @@ $before = $bench.SnapshotIfChanged([ref]$version)
 Assert-Result ($before[0].PrimaryIp -eq '192.0.2.10') 'Wait while old address is active'
 Start-Sleep -Milliseconds 10300
 $moved = $move.Snapshot()
+Assert-Result ($arpBeforeMove.Snapshot().Count -eq 1 -and $arpBeforeMove.StillAt($first, '192.0.2.65')) 'The camera follows its matching ID even when ARP arrives first'
 Assert-Result ($legacy.Snapshot().Count -eq 1 -and $legacy.Snapshot()[0].PrimaryIp -eq '192.0.2.65') 'Matching MAC and ONVIF scopes follow a local camera without a UUID'
 Assert-Result ($moved.Count -eq 1 -and $moved[0].Mac -eq $first -and $moved[0].PrimaryIp -eq '192.0.2.65' -and $moved[0].OtherIps[0] -eq '192.0.2.64') 'Socket replies follow a camera after ten quiet seconds without packet capture'
 $after = $bench.SnapshotIfChanged([ref]$version)

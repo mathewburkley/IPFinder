@@ -396,11 +396,15 @@ namespace IPFinder
         string pendingIp, previousIp;
         const int QuietSeconds = 10;
         bool replyOnly, answersForOthers;
+        public string TentativeIp => replyOnly ? PrimaryIp : null;
+        public string LastReplyIp => PrimaryIp ?? previousIp;
+        public bool OnlyProxyReplies => answersForOthers && PrimaryIp == null && !Dhcp && Names.Count == 0 && Looking.Count == 0;
 
         void SetPrimary(string ip, bool sent, double heard)
         {
             // These settings and the UPnP page belong to the old address.
             Mask = Gateway = Location = null;
+            if (answersForOthers && ip != null) ReplyIds.Clear();
             previousIp = PrimaryIp;
             PrimaryIp = ip;
             primarySent = sent;
@@ -416,6 +420,16 @@ namespace IPFinder
             if (pendingIp == null || nowSec - primaryHeard < QuietSeconds) return false;
             SetPrimary(pendingIp, true, pendingHeard);
             return true;
+        }
+
+        // Matching discovery IDs at two local addresses confirm the move. ARP may have
+        // arrived first and detached the old address. Keep its original quiet timer.
+        public void ConfirmMove()
+        {
+            replyOnly = answersForOthers = false;
+            if (PrimaryIp != null) return;
+            SetPrimary(previousIp, true, primaryHeard);
+            IpSeen[PrimaryIp] = DateTime.Now;
         }
 
         // Returns false when the address was ignored.
@@ -436,7 +450,7 @@ namespace IPFinder
                 {
                     IpSeen.Remove(PrimaryIp);
                     answersForOthers = true;
-                    SetPrimary(null, false, 0);
+                    SetPrimary(null, false, primaryHeard);
                 }
                 return false;
             }
@@ -563,13 +577,36 @@ namespace IPFinder
 
         void AddIp(Device x, string ip, string method)
         {
-            if (!x.RecordIp(ip, method)) return;
+            string tentative = x.TentativeIp, location = x.Location;
+            bool accepted = x.RecordIp(ip, method);
+            if (tentative != null && !x.IpSeen.ContainsKey(tentative))
+            {
+                // We lost the ARP match. The socket reply still identifies the camera's IP.
+                if (x.PrimaryIp != null) x.ReplyIds.Clear();
+                if (x.Methods.Contains("onvif") || x.Methods.Contains("ssdp"))
+                {
+                    var camera = FindOrCreateByIp(tentative);
+                    camera.RecordIp(tentative, x.Methods.Contains("onvif") ? "onvif" : "ssdp");
+                    camera.Last = x.Last;
+                    if (camera.PrimaryIp == tentative) camera.Location = location ?? camera.Location;
+                    foreach (var name in x.Names) AddNameTo(camera, name);
+                    x.Names.Clear();
+                    if (x.Methods.Remove("onvif")) camera.Methods.Add("onvif");
+                    if (x.Methods.Remove("ssdp")) camera.Methods.Add("ssdp");
+                }
+            }
+            if (accepted) MergeByIp(x, ip);
+        }
+
+        void MergeByIp(Device x, string ip)
+        {
             // merge an IP-only entry learned from a socket reply
             Device io;
             if (x.Mac != null && d.TryGetValue("ip:" + ip, out io))
             {
                 foreach (var n in io.Names) AddNameTo(x, n);
                 foreach (var m in io.Methods) x.Methods.Add(m);
+                if (x.PrimaryIp == ip && x.Location == null) x.Location = io.Location;
                 if (io.First < x.First) x.First = io.First;
                 d.Remove("ip:" + ip);
             }
@@ -701,23 +738,27 @@ namespace IPFinder
                 if (!U.IsUsableHostIp(ip) || OwnIps.Contains(ip) || OwnMacs.Contains(mac)) return;
                 if (mac == null) { ObserveIpOnly(ip, method, names); return; }
                 var x = Get(mac);
-                bool gateway = link.Gateways.Contains(x.PrimaryIp);
+                string prior = x.LastReplyIp;
+                bool gateway = link.Gateways.Contains(prior);
                 bool local = link.OnLink(U.IpToUint(ip)) && !link.Gateways.Contains(ip) && !gateway;
-                bool follows = local && id != null && x.ReplyIds.TryGetValue(method, out var previous) && previous == id &&
-                               x.PrimaryIp != null && link.OnLink(U.IpToUint(x.PrimaryIp)) &&
+                bool follows = local && ip != prior && id != null && x.ReplyIds.TryGetValue(method, out var previous) && previous == id &&
+                               prior != null && link.OnLink(U.IpToUint(prior)) &&
+                               (x.PrimaryIp != null || d.ContainsKey("ip:" + prior)) &&
                                !d.Values.Any(other => other.Mac != null && other != x && other.PrimaryIp == ip);
-                if (!follows && !gateway) AddIp(x, ip, "arpreply");
+                if (follows)
+                {
+                    x.ConfirmMove();
+                    MergeByIp(x, prior);
+                    AddIp(x, ip, "ip");
+                }
+                else if (!gateway) AddIp(x, ip, "arpreply");
                 if (!follows && x.PrimaryIp != ip)
                 {
                     // Keep the reply separate. Don't put a camera's name or web page on its router.
                     ObserveIpOnly(ip, method, names);
                     return;
                 }
-                if (local && id != null)
-                {
-                    x.ReplyIds[method] = id;
-                    AddIp(x, ip, "ip");   // the normal ten-second rule handles a new source address
-                }
+                if (local && id != null) x.ReplyIds[method] = id;
                 x.Methods.Add("arp");
                 x.Methods.Add(method);
                 if (location != null && x.PrimaryIp == ip) x.Location = location;
@@ -726,21 +767,24 @@ namespace IPFinder
             }
         }
 
+        Device FindOrCreateByIp(string ip)
+        {
+            var x = d.Values.FirstOrDefault(v => v.IpSeen.ContainsKey(ip));
+            if (x == null)
+            {
+                x = new Device { Key = "ip:" + ip, First = DateTime.Now };
+                d[x.Key] = x;
+            }
+            return x;
+        }
+
         // reply received on our own socket: we know the IP but not (yet) the MAC
         public void ObserveIpOnly(string ip, string method, IEnumerable<string> names)
         {
             lock (L)
             {
                 if (!U.IsUsableHostIp(ip) || OwnIps.Contains(ip)) return;
-                var x = d.Values.FirstOrDefault(v => v.IpSeen.ContainsKey(ip));
-                if (x == null)
-                {
-                    if (!d.TryGetValue("ip:" + ip, out x))
-                    {
-                        x = new Device { Key = "ip:" + ip, Mac = null, Vendor = "", First = DateTime.Now };
-                        d[x.Key] = x;
-                    }
-                }
+                var x = FindOrCreateByIp(ip);
                 x.RecordIp(ip, method);
                 x.Last = DateTime.Now;
                 if (method != null) x.Methods.Add(method);
@@ -766,7 +810,7 @@ namespace IPFinder
                         if (device.FollowIfQuiet(now)) version++;
                 if (lastVersion == version) return null;
                 lastVersion = version;
-                list = d.Values.OrderBy(v => v.First).Select(v => v.Clone()).ToList();
+                list = d.Values.Where(v => !v.OnlyProxyReplies).OrderBy(v => v.First).Select(v => v.Clone()).ToList();
                 // A laptop address can change while we're still waiting for the device's MAC.
                 foreach (var x in list) x.UsesLaptopIp = x.PrimaryIp != null && OwnIps.Contains(x.PrimaryIp);
             }
