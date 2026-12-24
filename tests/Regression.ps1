@@ -94,6 +94,17 @@ $twoReplies.Observe($router, '192.0.2.1', 'announce')
 $link = [Activator]::CreateInstance($app.GetType('IPFinder.AdapterInfo'))
 $link.Addrs.Add([Collections.Generic.KeyValuePair[string,string]]::new('192.0.2.50', '255.255.255.0'))
 $link.Gateways.Add('192.0.2.1')
+# Ethernet may get DHCP or a temporary IP during a scan. Only the open
+# socket's current address can be used to classify its replies.
+$startLink = [Activator]::CreateInstance($app.GetType('IPFinder.AdapterInfo'))
+$startLink.Id = $link.Id = 'ethernet'
+$startLink.Up = $link.Up = $true
+$startLink.Addrs.Add([Collections.Generic.KeyValuePair[string,string]]::new('169.254.22.10','255.255.0.0'))
+$replyLink = $startLink.ReplyLink($link, '192.0.2.50')
+Assert-Result ($replyLink -eq $link -and $replyLink.Gateways.Contains('192.0.2.1')) 'Discovery uses the new Ethernet subnet and gateway after DHCP or Connect'
+Assert-Result (!$startLink.ReplyLink($link, '169.254.22.10') -and !$startLink.ReplyLink($null, '192.0.2.50')) 'Ignore replies from the old binding or a missing adapter'
+$startLink.Wifi = $true
+Assert-Result (!$startLink.ReplyLink($link, '192.0.2.50')) 'A changed Wi-Fi link cannot refresh an old scan'
 $names = [Collections.Generic.List[string]]::new()
 $names.Add('Test camera')
 $id = $analyzer::ReplyIdentity('<w:MessageID>uuid:random</w:MessageID><w:Address>urn:uuid:cam-a</w:Address>', 'onvif', $names)
@@ -129,9 +140,9 @@ $arpBeforeMove.DiscoveryReply($link, $first, '192.0.2.65', 'onvif', $names, $nul
 Assert-Result ($arpBeforeMove.Snapshot().Count -eq 1 -and $arpBeforeMove.StillAt($first, '192.0.2.64')) 'An ARP reply before the matching camera ID still waits for the quiet period'
 $move = New-TestTable
 $move.Observe($first, '192.0.2.64', 'arpscan')
-$move.DiscoveryReply($link, $first, '192.0.2.64', 'onvif', $names, $null, $id)
-$move.DiscoveryReply($link, $first, '192.0.2.64', 'ssdp', $names, $null, $id2)
-$move.DiscoveryReply($link, $first, '192.0.2.65', 'onvif', $names, $null, $id)
+$move.DiscoveryReply($replyLink, $first, '192.0.2.64', 'onvif', $names, $null, $id)
+$move.DiscoveryReply($replyLink, $first, '192.0.2.64', 'ssdp', $names, $null, $id2)
+$move.DiscoveryReply($replyLink, $first, '192.0.2.65', 'onvif', $names, $null, $id)
 Assert-Result ($move.Snapshot().Count -eq 1 -and $move.Snapshot()[0].PrimaryIp -eq '192.0.2.64') 'A UPnP reply cannot overwrite the ONVIF ID while following a move'
 $legacy = New-TestTable
 $scope = $analyzer::ReplyIdentity('<ProbeMatch/>', 'onvif', $names)

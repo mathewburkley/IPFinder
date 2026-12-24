@@ -1262,6 +1262,13 @@ namespace IPFinder
                    current.Mac == Mac && Addrs.SequenceEqual(current.Addrs) && Gateways.SequenceEqual(current.Gateways);
         }
 
+        // DHCP or Connect may change Ethernet mid-scan. Reject a reply on an old socket.
+        public AdapterInfo ReplyLink(AdapterInfo current, string boundIp)
+        {
+            if (current == null || !current.Up || current.Id != Id || (Wifi && !SameWifi(current))) return null;
+            return current.Addrs.Any(kv => kv.Key == boundIp) ? current : null;
+        }
+
         public bool OnLink(uint ip)
         {
             foreach (var addr in Addrs)
@@ -1734,7 +1741,7 @@ namespace IPFinder
         volatile string warning;
         AdapterInfo ad;
         readonly List<Thread> threads = new List<Thread>();
-        Socket sock; string sockIp;
+        volatile Socket sock; string sockIp;
 
         // Common factory-default addresses (scanned even if they overlap the Wi-Fi subnet).
         public static readonly string[] KnownDefaults = {
@@ -1934,13 +1941,17 @@ namespace IPFinder
                 {
                     EndPoint ep = new IPEndPoint(IPAddress.Any, 0);
                     int n = s.ReceiveFrom(buf, ref ep);
+                    string local = ((IPEndPoint)s.LocalEndPoint).Address.ToString();
+                    var link = ad.ReplyLink(AdapterInfo.Refresh(ad.Id), local);
+                    if (link == null || s != sock || stop) continue;
                     var from = ((IPEndPoint)ep).Address.ToString();
                     var text = Encoding.UTF8.GetString(buf, 0, n);
                     string vip, vmask, vgw, vmodel, vmac;
                     if (Analyzer.VendorDiscovery(text, out vip, out vmask, out vgw, out vmodel, out vmac))
                     {
                         var dm = U.NormMac(vmac);
-                        if (dm.Length != 17) dm = Arp.Resolve(from, sockIp);
+                        if (dm.Length != 17) dm = Arp.Resolve(from, local);
+                        if (s != sock || stop) continue;
                         if (dm != null) { t.NetInfo(dm, vip, vmask, vgw); if (vmodel != null) t.Name(dm, vmodel); }
                         continue;
                     }
@@ -1950,8 +1961,9 @@ namespace IPFinder
                     Analyzer.Ssdp(text, out sip, out location);
                     string method = ips.Count > 0 || names.Count > 0 ? "onvif" : (sip != null ? "ssdp" : null);
                     if (method == null) continue;
-                    var mac = Arp.Resolve(from, sockIp);
-                    t.DiscoveryReply(ad, mac, from, method, names, location, Analyzer.ReplyIdentity(text, method, names));
+                    var mac = Arp.Resolve(from, local);
+                    if (s != sock || stop) continue;
+                    t.DiscoveryReply(link, mac, from, method, names, location, Analyzer.ReplyIdentity(text, method, names));
                 }
                 catch (SocketException) { }
                 catch (ObjectDisposedException) { }
