@@ -146,6 +146,19 @@ $move.DiscoveryReply($replyLink, $first, '192.0.2.65', 'onvif', $names, $null, $
 Assert-Result ($move.Snapshot().Count -eq 1 -and $move.Snapshot()[0].PrimaryIp -eq '192.0.2.64') 'A UPnP reply cannot overwrite the ONVIF ID while following a move'
 $legacy = New-TestTable
 $scope = $analyzer::ReplyIdentity('<ProbeMatch/>', 'onvif', $names)
+foreach ($extraIp in @($false, $true)) {
+    # A shared model name is weak evidence after conflicting ARP. Even a
+    # matching UUID cannot excuse a MAC answering for a third address.
+    $proxyId = if ($extraIp) { $id } else { $scope }
+    $crowded = New-TestTable
+    $crowded.DiscoveryReply($link, $router, '192.0.2.64', 'onvif', $names, $null, $proxyId)
+    $crowded.Observe($router, '192.0.2.65', 'arpreply')
+    if ($extraIp) { $crowded.Observe($router, '192.0.2.1', 'arpscan') }
+    $crowded.DiscoveryReply($link, $router, '192.0.2.65', 'onvif', $names, $null, $proxyId)
+    $separate = $crowded.Snapshot()
+    Assert-Result ($separate.Count -eq 2 -and !$separate[0].Mac -and !$separate[1].Mac -and
+        $separate.PrimaryIp -contains '192.0.2.64' -and $separate.PrimaryIp -contains '192.0.2.65') "Conflicting proxy replies keep both cameras separate (third address $extraIp)"
+}
 $legacy.Observe($first, '192.0.2.64', 'arpscan')
 $legacy.DiscoveryReply($link, $first, '192.0.2.64', 'onvif', $names, $null, $scope)
 $legacy.DiscoveryReply($link, $first, '192.0.2.65', 'onvif', $names, $null, $scope)

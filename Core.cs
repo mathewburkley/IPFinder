@@ -396,6 +396,7 @@ namespace IPFinder
         string pendingIp, previousIp;
         const int QuietSeconds = 10;
         bool replyOnly, answersForOthers;
+        string otherReplyIp;
         public string TentativeIp => replyOnly ? PrimaryIp : null;
         public string LastReplyIp => PrimaryIp ?? previousIp;
         public bool OnlyProxyReplies => answersForOthers && PrimaryIp == null && !Dhcp && Names.Count == 0 && Looking.Count == 0;
@@ -422,11 +423,20 @@ namespace IPFinder
             return true;
         }
 
+        public bool MatchesMove(string method, string id, string ip)
+        {
+            if (id == null || !ReplyIds.TryGetValue(method, out var previous) || previous != id) return false;
+            // After conflicting ARP, a shared model name is too weak. Only a UUID
+            // match at the exact second address can resolve the uncertainty.
+            return !answersForOthers || (PrimaryIp == null && ip == otherReplyIp && id.StartsWith("uuid:", StringComparison.Ordinal));
+        }
+
         // Matching discovery IDs at two local addresses confirm the move. ARP may have
         // arrived first and detached the old address. Keep its original quiet timer.
         public void ConfirmMove()
         {
             replyOnly = answersForOthers = false;
+            otherReplyIp = null;
             if (PrimaryIp != null) return;
             SetPrimary(previousIp, true, primaryHeard);
             IpSeen[PrimaryIp] = DateTime.Now;
@@ -450,8 +460,11 @@ namespace IPFinder
                 {
                     IpSeen.Remove(PrimaryIp);
                     answersForOthers = true;
+                    otherReplyIp = ip;
                     SetPrimary(null, false, primaryHeard);
                 }
+                else if (answersForOthers && ip != previousIp && ip != otherReplyIp)
+                    otherReplyIp = null;   // a third address rules out a simple camera move
                 return false;
             }
 
@@ -744,7 +757,7 @@ namespace IPFinder
                 string prior = x.LastReplyIp;
                 bool gateway = link.Gateways.Contains(prior);
                 bool local = link.OnLink(U.IpToUint(ip)) && !link.Gateways.Contains(ip) && !gateway;
-                bool follows = local && ip != prior && id != null && x.ReplyIds.TryGetValue(method, out var previous) && previous == id &&
+                bool follows = local && ip != prior && x.MatchesMove(method, id, ip) &&
                                prior != null && link.OnLink(U.IpToUint(prior)) &&
                                (x.PrimaryIp != null || d.ContainsKey("ip:" + prior)) &&
                                !d.Values.Any(other => other.Mac != null && other != x && other.PrimaryIp == ip);
