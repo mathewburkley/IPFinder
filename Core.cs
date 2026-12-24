@@ -1550,21 +1550,28 @@ namespace IPFinder
         [DllImport("iphlpapi.dll", ExactSpelling = true)]
         static extern int SendARP(uint destIp, uint srcIp, byte[] mac, ref uint len);
 
-        static int logged;
+        public const int NoReply = 67;   // ERROR_BAD_NET_NAME on Windows 10/11
+        static int logged, loggedErrors;
 
         static uint ToNet(string ip) { return BitConverter.ToUInt32(IPAddress.Parse(ip).GetAddressBytes(), 0); }
 
-        public static string Resolve(string ip, string src)
+        public static string Resolve(string ip, string src) => Resolve(ip, src, out _);
+
+        public static string Resolve(string ip, string src, out int result)
         {
+            result = -1;
+            if (string.IsNullOrEmpty(src)) return null;
             try
             {
                 var mac = new byte[6]; uint len = 6;
                 // Never retry a rejected source through a different adapter.
-                int r = SendARP(ToNet(ip), src != null ? ToNet(src) : 0, mac, ref len);
-                if (r == 0 && len == 6 && mac.Any(x => x != 0)) return U.Mac(mac, 0);
-                if (Interlocked.Increment(ref logged) <= 3) Log.Write("SendARP " + ip + " -> " + r);
+                result = SendARP(ToNet(ip), ToNet(src), mac, ref len);
+                if (result == 0 && len == 6 && mac.Any(x => x != 0)) return U.Mac(mac, 0);
+                // Ordinary unanswered requests shouldn't hide a later Windows error in the log.
+                int count = result == NoReply ? Interlocked.Increment(ref logged) : Interlocked.Increment(ref loggedErrors);
+                if (count <= 3) Log.Write("SendARP " + ip + " -> " + result);
             }
-            catch (Exception ex) { if (Interlocked.Increment(ref logged) <= 3) Log.Write("SendARP error: " + ex.Message); }
+            catch (Exception ex) { if (Interlocked.Increment(ref loggedErrors) <= 3) Log.Write("SendARP error: " + ex.Message); }
             return null;
         }
     }
@@ -2547,19 +2554,34 @@ namespace IPFinder
                             .Distinct().Select(U.UintToIp).Where(ip => !reserved.Contains(ip));
         }
 
+        public static bool CandidateAvailable(string mac, int result)
+        {
+            if (result == 0 && !string.IsNullOrEmpty(mac)) return false;
+            if (result == Arp.NoReply && string.IsNullOrEmpty(mac)) return true;
+            throw new InvalidOperationException("Windows couldn't check for a free Ethernet address (ARP result " + result + "). Check the cable and try again.");
+        }
+
         public static string PickIp(string deviceIp, string mask, AdapterInfo a, ICollection<string> avoid)
         {
+            if (a.Index < 0 || a.Ipv4 == null)
+                throw new InvalidOperationException("Wait for Windows to assign an Ethernet IPv4 address, then try Connect again.");
             // Stop at the first free address. Bound the wait if everything answers (proxy ARP).
             var timer = Stopwatch.StartNew();
             foreach (var ip in LaptopAddresses(deviceIp, mask, avoid))
             {
                 if (timer.Elapsed.TotalSeconds >= 20) throw new TimeoutException("Timed out looking for a free laptop IP near " + deviceIp);
-                bool route = a.Index >= 0 && Routes.Add(ip + "/32", a.Index);
-                string mac;
-                try { mac = Arp.Resolve(ip, a.Ipv4); }
+                bool local = a.OnLink(U.IpToUint(ip));
+                bool route = !local && Routes.Add(ip + "/32", a.Index);
+                try
+                {
+                    // No reply can also mean the address wasn't on this link. Check the route first.
+                    if ((!local && !route) || !Routes.UsesAdapter(ip, a.Index))
+                        throw new InvalidOperationException("Couldn't check for a free IP on the selected Ethernet adapter. Check the connection and try again.");
+                    var mac = Arp.Resolve(ip, a.Ipv4, out int result);
+                    if (CandidateAvailable(mac, result)) return ip;
+                    Log.Write("candidate " + ip + " in use by " + mac);
+                }
                 finally { if (route) Routes.Delete(ip + "/32", a.Index); }
-                if (mac == null) return ip;
-                Log.Write("candidate " + ip + " in use by " + mac);
             }
             return null;
         }

@@ -205,6 +205,14 @@ $available = @($net::LaptopAddresses('192.0.2.10', '255.255.255.192', $busy))
 Assert-Result ($available.Count -eq 56 -and '192.0.2.15' -in $available -and '192.0.2.63' -notin $available) 'Busy /26 still has free addresses'
 $available = @($net::LaptopAddresses('192.0.2.9', '255.255.255.252', [string[]]@()))
 Assert-Result ($available.Count -eq 1 -and $available[0] -eq '192.0.2.10') 'Only the other host is eligible on a /30'
+# Use simulated SendARP results only. A Windows error cannot approve a temporary IP.
+Assert-Result ($net::CandidateAvailable($null, 67) -and !$net::CandidateAvailable($first, 0)) 'An unanswered address can be considered, an occupied one is skipped'
+foreach ($code in 87, 1168, -1, 0) {
+    $stoppedOnError = $false
+    try { $null = $net::CandidateAvailable($null, $code) }
+    catch { $stoppedOnError = $_.Exception.GetBaseException().Message.Contains('ARP') }
+    Assert-Result $stoppedOnError "An inconclusive ARP result ($code) stops Connect"
+}
 
 # Exercise the grid without opening a window. Simulate a tick before the MAC is known.
 $list = New-TestTable
