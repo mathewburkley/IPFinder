@@ -307,25 +307,34 @@ Assert-Result (@(Get-Hosts '192.0.2.77' '255.255.255.255').Count -eq 0 -and @(Ge
 
 # Hyper-V can take over the Wi-Fi card. Uses the adapter list from a real laptop where that happened.
 $info = $app.GetType('IPFinder.AdapterInfo')
+$wlan = $app.GetType('IPFinder.WifiCards')
+# The radio at 7 connects through a bridge at 11 to virtual adapter 3. Wired adapter 4 is unrelated.
+$above = $wlan::Above(7, [int[][]]@(@(3,11), @(4,8), @(11,7), @(11,3), @(0,7), @(12,0)))
+Assert-Result ($above.Count -eq 2 -and $above.Contains(3) -and $above.Contains(11)) 'Follow only the radio through the Windows interface stack, ignoring cycles and zero indices'
+$radios = [Collections.Generic.Dictionary[int,string]]::new()
+foreach ($index in $above) { $radios.Add($index, 'test-radio') }
+$noRadios = [Collections.Generic.Dictionary[int,string]]::new()
 $laptop = @(
     @('Ethernet', 'Intel(R) Ethernet Connection (4) I219-LM', 'Ethernet', $false, $false, 'real'),
     @('Ethernet 4', 'Lenovo USB Ethernet', 'Ethernet', $false, $false, 'real'),
     @('vEthernet (Private Switch)', 'Hyper-V Virtual Ethernet Adapter #2', 'Ethernet', $true, $false, ''),
     @('Ethernet 3', 'VirtualBox Host-Only Ethernet Adapter', 'Ethernet', $true, $false, ''),
     @('vEthernet (External Virtual Switch)', 'Hyper-V Virtual Ethernet Adapter #3', 'Ethernet', $true, $true, 'wifi'),
+    @('vEthernet (Isolated cameras)', 'Hyper-V Virtual Ethernet Adapter #3', 'Ethernet', $true, $false, 'wifi'),
+    @('vEthernet (Shared Ethernet)', 'Hyper-V Virtual Ethernet Adapter #4', 'Ethernet', $true, $true, ''),
     @('Local Area Connection* 1', 'Microsoft Wi-Fi Direct Virtual Adapter', 'Wireless80211', $false, $false, ''),
     @('vEthernet (Default Switch)', 'Hyper-V Virtual Ethernet Adapter', 'Ethernet', $true, $false, ''),
     @('Wi-Fi', 'Intel(R) Wireless-AC 9560 160MHz', 'Wireless80211', $true, $true, 'real'))
 foreach ($row in $laptop) {
     $a = [Activator]::CreateInstance($info)
     $a.Name = $row[0]; $a.Description = $row[1]; $a.Up = $row[3]
+    if ($a.Description -match '#(\d+)$') { $a.Index = [int]$Matches[1] }
+    $a.Addrs.Add([Collections.Generic.KeyValuePair[string,string]]::new('192.0.2.50','255.255.255.0'))
     if ($row[4]) { $a.Gateways.Add('192.0.2.1') }
-    $kind = if ($info::CarriesWifi($a, $true)) { 'wifi' } elseif ($info::IsRealCard($a, [Net.NetworkInformation.NetworkInterfaceType]$row[2])) { 'real' } else { '' }
+    $kind = if ($info::CarriesWifi($a, $radios)) { 'wifi' } elseif ($info::IsRealCard($a, [Net.NetworkInformation.NetworkInterfaceType]$row[2])) { 'real' } else { '' }
     Assert-Result ($kind -eq $row[5]) "Adapter list: $($row[0]) is '$kind'"
-    Assert-Result (!$info::CarriesWifi($a, $false)) "Without a taken-over Wi-Fi card, $($row[0]) isn't treated as shared Wi-Fi"
+    Assert-Result (!$info::CarriesWifi($a, $noRadios)) "Without a linked radio, $($row[0]) isn't treated as shared Wi-Fi"
 }
-Assert-Result ($info::WifiTakenOver([string[]]@('{b}'), [string[]]@('{A}'))) 'A Wi-Fi card missing from the adapter list was taken over'
-Assert-Result (!$info::WifiTakenOver([string[]]@('{a}'), [string[]]@('{A}')) -and !$info::WifiTakenOver([string[]]@(), [string[]]@('{A}'))) 'A listed Wi-Fi card, or none at all, was not taken over'
 
 # The backup must describe the original settings, and Restore must recognise them.
 function New-Adapter([bool]$dhcp, [string[]]$ips, [string[]]$gateways) {

@@ -1274,18 +1274,11 @@ namespace IPFinder
             return a;
         }
 
-        // Hyper-V can take over the Wi-Fi card to share it with virtual machines. Windows then leaves the card
-        // out of its adapter list, and the laptop's connection moves to a "vEthernet" adapter instead.
-        // The Wi-Fi service still knows the card, so a card that only it lists has been taken over.
-        public static bool WifiTakenOver(IEnumerable<string> wifiCards, IEnumerable<string> listed)
+        // A gateway doesn't tell us whether a virtual switch uses a cable or a radio.
+        public static bool CarriesWifi(AdapterInfo a, Dictionary<int, string> radios)
         {
-            return wifiCards.Except(listed, StringComparer.OrdinalIgnoreCase).Any();
-        }
-
-        // Hyper-V also makes private adapters that lead nowhere. Only a real network gives one a gateway.
-        public static bool CarriesWifi(AdapterInfo a, bool wifiTakenOver)
-        {
-            return wifiTakenOver && a.Up && a.Gateways.Count > 0 && a.Description.StartsWith("Hyper-V Virtual Ethernet", StringComparison.OrdinalIgnoreCase);
+            return a.Up && a.Ipv4 != null && radios.ContainsKey(a.Index) && radios[a.Index] != null &&
+                   a.Description.StartsWith("Hyper-V Virtual Ethernet", StringComparison.OrdinalIgnoreCase);
         }
 
         // Is this a real Ethernet or Wi-Fi card, not a VPN or another virtual adapter?
@@ -1303,12 +1296,12 @@ namespace IPFinder
             try
             {
                 var all = NetworkInterface.GetAllNetworkInterfaces();
-                bool takenOver = WifiTakenOver(WifiCards.Ids(), all.Select(n => n.Id));
+                var radios = WifiCards.SharedInterfaces(all.Select(n => n.Id));
                 foreach (var n in all)
                 {
                     var a = From(n);
                     if (a.Mac.Length != 17 || a.Mac == "00:00:00:00:00:00") continue;
-                    if (CarriesWifi(a, takenOver)) { a.Wifi = true; a.Name = "Wi-Fi (Hyper-V)"; }
+                    if (CarriesWifi(a, radios)) { a.Wifi = true; a.WifiCardId = radios[a.Index]; a.Name = "Wi-Fi (Hyper-V)"; }
                     else if (!IsRealCard(a, n.NetworkInterfaceType)) continue;
                     list.Add(a);
                 }
@@ -1421,8 +1414,56 @@ namespace IPFinder
             watch = IntPtr.Zero;
         }
 
-        // The ID of every Wi-Fi card, written like AdapterInfo.Id. Empty if the laptop has no Wi-Fi.
-        public static List<string> Ids()
+        [DllImport("iphlpapi.dll")] static extern int ConvertInterfaceGuidToLuid(ref Guid guid, out ulong luid);
+        [DllImport("iphlpapi.dll")] static extern int ConvertInterfaceLuidToIndex(ref ulong luid, out int index);
+        [DllImport("iphlpapi.dll")] static extern int GetIfStackTable(out IntPtr table);
+        [DllImport("iphlpapi.dll")] static extern void FreeMibTable(IntPtr table);
+
+        // Each Windows stack row gives the index above and the index below. Follow the chain
+        // upwards from this radio only, through any intermediate bridge or switch.
+        public static HashSet<int> Above(int radio, int[][] layers)
+        {
+            var found = new HashSet<int> { radio };
+            bool added;
+            do
+            {
+                added = false;
+                foreach (var pair in layers)
+                    if (pair[0] > 0 && found.Contains(pair[1]) && found.Add(pair[0])) added = true;
+            } while (added);
+            found.Remove(radio);
+            return found;
+        }
+
+        public static Dictionary<int, string> SharedInterfaces(IEnumerable<string> listed)
+        {
+            var result = new Dictionary<int, string>();
+            var hidden = ConnectedIds().Except(listed, StringComparer.OrdinalIgnoreCase).ToList();
+            if (hidden.Count == 0) return result;
+            IntPtr table = IntPtr.Zero;
+            try
+            {
+                if (GetIfStackTable(out table) != 0) return result;
+                int count = Marshal.ReadInt32(table);
+                var layers = new int[count][];
+                for (int i = 0; i < count; i++)
+                    layers[i] = new[] { Marshal.ReadInt32(table, 4 + i * 8), Marshal.ReadInt32(table, 8 + i * 8) };
+                foreach (string id in hidden)
+                {
+                    var guid = new Guid(id);
+                    if (ConvertInterfaceGuidToLuid(ref guid, out ulong luid) != 0 ||
+                        ConvertInterfaceLuidToIndex(ref luid, out int index) != 0) continue;
+                    foreach (int upper in Above(index, layers))
+                        result[upper] = result.ContainsKey(upper) ? null : id;  // skip an ambiguous link
+                }
+            }
+            catch (Exception ex) { Log.Write("Wi-Fi interface stack: " + ex.Message); }
+            finally { if (table != IntPtr.Zero) FreeMibTable(table); }
+            return result;
+        }
+
+        // Only connected radios can be carrying a virtual switch's traffic.
+        static List<string> ConnectedIds()
         {
             var ids = new List<string>();
             IntPtr handle = IntPtr.Zero, list = IntPtr.Zero;
@@ -1434,7 +1475,11 @@ namespace IPFinder
                 // The reply is a count, 4 unused bytes, then 532 bytes per card: its ID (16), description (512) and state (4).
                 int count = Marshal.ReadInt32(list);
                 for (int i = 0; i < count; i++)
-                    ids.Add(((Guid)Marshal.PtrToStructure(IntPtr.Add(list, 8 + i * 532), typeof(Guid))).ToString("B"));
+                {
+                    var card = IntPtr.Add(list, 8 + i * 532);
+                    if (Marshal.ReadInt32(card, 528) == 1) // wlan_interface_state_connected
+                        ids.Add(((Guid)Marshal.PtrToStructure(card, typeof(Guid))).ToString("B"));
+                }
             }
             catch (Exception ex) { Log.Write("Wi-Fi cards: " + ex.Message); }
             finally
