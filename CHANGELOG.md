@@ -3,6 +3,21 @@
 What changed in each version of IP Finder. Newest first.
 Download the latest version: https://github.com/mathewburkley/IPFinder/releases/latest
 
+## 2.21 (2026-12-24)
+
+### Fixed
+- If the selected adapter disappears, IP Finder asks you to reconnect it or choose another one.
+- Changing Wi-Fi networks clears the old device list, even when both sites use the same IP range.
+- Wi-Fi Connect and model lookup check the device's subnet mask and stop if another adapter also covers its IP.
+- IP Finder checks which adapter Windows will use before opening a device's web page.
+- Wi-Fi shared through Hyper-V can be identified even on a network without a gateway.
+- A camera that changes IP can stay on one row when its discovery replies match, even if packet capture misses the change.
+- Wi-Fi Connect in demo mode leaves the simulated Ethernet settings alone.
+- Scrolling over the device list's scrollbar moves the same number of rows up and down.
+
+### Changed
+- On busy networks IP Finder looks up eight device models at a time. Stop clears the waiting list.
+
 ## 2.20 (2026-12-24)
 
 ### Changed

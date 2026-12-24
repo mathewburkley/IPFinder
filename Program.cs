@@ -10,7 +10,7 @@ namespace IPFinder
 {
     static class Program
     {
-        public const string Version = "2.20";   // bump on every push, and add a CHANGELOG.md section (see AGENTS.md)
+        public const string Version = "2.21";   // bump on every push, and add a CHANGELOG.md section (see AGENTS.md)
         public const string DownloadPage = "https://github.com/mathewburkley/IPFinder/releases/latest";
 
         // Asks GitHub for the newest release. Returns its version (e.g. "2.6") when it's newer than

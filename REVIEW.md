@@ -45,8 +45,9 @@ tracing and port blinking. Both tabs share one adapter selector and Restore butt
    working across different subnets.
 3. **`NetConfig`** — the save/restore logic, and that Connect never sets a gateway (so the
    tech's Wi-Fi internet keeps working). This is the riskiest part for the user's laptop.
-4. **ARP sweep** — must not touch another active adapter's subnet or the Wi-Fi gateway, and
-   must remove its temporary routes afterward. A Wi-Fi scan adds no routes.
+4. **ARP sweep** — keep Ethernet checks off other active adapters and their gateways.
+   Remove all temporary Ethernet routes afterward. An explicitly selected Wi-Fi scan includes
+   the local gateway like any other host on that subnet and adds no routes.
 5. **Credential handling** — `Creds` only *shows/copies* defaults; it must never auto-type
    credentials into a device. Keep it that way.
 
@@ -156,6 +157,20 @@ The offline tests can't change a real adapter, so check these by hand before rel
   original settings before IP Finder is opened again.
 - Give a device the same IP as the laptop's Wi-Fi. It should show **Duplicate IP** with Connect
   disabled. Turn Wi-Fi off: the warning clears within a few seconds.
+
+## 2.21 checks (adapter and Wi-Fi safety)
+
+- Unplug the selected USB adapter before pressing Discover Devices. Check that discovery waits
+  for you to reconnect it or choose another port.
+- On two isolated networks with the same IP range, switch Wi-Fi networks during a scan and again
+  after Stop. The old results and ticks should clear. Scan again and check that only the new site appears.
+- Connect Ethernet and Wi-Fi to separate test networks using the same range. With Wi-Fi selected,
+  check that Connect is disabled and no model lookup runs for the overlapping addresses.
+- On a laptop with a Hyper-V external switch for each of Wi-Fi and Ethernet, confirm that only the
+  wireless switch appears as Wi-Fi. Repeat with a Wi-Fi address and mask but no default gateway.
+- Change the IP of a camera that answers ONVIF. Look for one row after ten quiet seconds, with the
+  old address under Other IPs. Also check two cameras of the same model and a router using proxy ARP.
+- Compare the laptop's IP configuration before and after a Wi-Fi scan, Connect and exit.
 
 ## 2.20 checks (scrollbars)
 

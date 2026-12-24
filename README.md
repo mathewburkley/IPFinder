@@ -24,19 +24,23 @@ end of a cable. Discovery leaves the laptop's IP address alone.
    If the search hides your selection, pick a visible row before connecting.
 5. **Copy IP address** puts the address on the clipboard. **Connect & open web interface** may
    temporarily put your laptop on the device's subnet. The bottom bar shows the selected adapter's
-   Ethernet connection and local IP. If you see **Network settings modified**, select **Restore**
+   connection and local IP. If you see **Network settings modified**, select **Restore**
    on either tab or close IP Finder with the **X** to restore the saved settings.
 
 ### Searching over Wi-Fi
 
 - IP Finder never picks Wi-Fi by itself. Choose it from the adapter list.
-- If Hyper-V shares the laptop's Wi-Fi with virtual machines, it appears as **Wi-Fi (Hyper-V)**, but only
-  after you join a network.
+- If your selected adapter disappears, reconnect it or choose another one. Changing Wi-Fi networks
+  clears the results, even after you press Stop. Scan again on the new network.
+- If Hyper-V shares the laptop's Wi-Fi with virtual machines, **Wi-Fi (Hyper-V)** appears once
+  Windows reports a link to the connected radio and an IPv4 address. A gateway isn't required.
 - It checks every address on the network your laptop joined. On a network larger than
   255.255.252.0, it checks the 1,022 addresses around your laptop.
 - Everything on the network can appear, including phones and laptops.
-- Connect works for devices on the same range as your laptop and never changes your Wi-Fi settings.
-  A new device on a factory-default address usually needs a cable.
+- Connect never changes Wi-Fi settings. If the device reports its mask, both ends must be on
+  each other's subnet. A new device on a factory-default address usually needs a cable.
+- If another adapter covers the same device address, IP Finder skips Wi-Fi model lookup and blocks
+  Connect. Check which network you need and disconnect the other one before scanning again.
 - Guest networks often stop devices from seeing each other, so the list may be empty. Devices behind
   a Wi-Fi extender can share one MAC address, so some may be missing.
 
@@ -82,6 +86,7 @@ restart the laptop.
   the other MAC addresses using the same main IP, or says when your laptop is using it.
 - Follows a camera to a new IP when it announces the change or after the old IP has been
   quiet for ten seconds and the camera has sent traffic from the new IP.
+- Looks up models for up to eight devices at a time. Pressing Stop cancels waiting lookups.
 - **Default login** panel shows the common default username/password for the detected
   maker, from an editable list (see below).
 
