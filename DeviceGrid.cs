@@ -299,6 +299,15 @@ namespace IPFinder
         protected override void OnCellPainting(DataGridViewCellPaintingEventArgs e)
         {
             base.OnCellPainting(e);
+            // Our boxes and dots turn on smoothing. Put the drawing settings back after each cell,
+            // or the grid smooths its thin row lines too and they come out half as bright.
+            var settings = e.Graphics.Save();
+            PaintCell(e);
+            e.Graphics.Restore(settings);
+        }
+
+        void PaintCell(DataGridViewCellPaintingEventArgs e)
+        {
             if (e.ColumnIndex == Tick) { PaintTick(e); return; }
             if (e.RowIndex < 0 || e.ColumnIndex < 0) return;
             var rect = e.CellBounds;
