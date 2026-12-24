@@ -1346,7 +1346,7 @@ namespace IPFinder
         }
 
         // The laptop's Ethernet and Wi-Fi adapters, Ethernet first.
-        public static List<AdapterInfo> ListAdapters()
+        public static List<AdapterInfo> ListAdapters(List<AdapterInfo> active = null)
         {
             var list = new List<AdapterInfo>();
             try
@@ -1356,6 +1356,8 @@ namespace IPFinder
                 foreach (var n in all)
                 {
                     var a = From(n);
+                    // A VPN can cover the same address even when it isn't selectable.
+                    if (a.Up) active?.Add(a);
                     if (a.Mac.Length != 17 || a.Mac == "00:00:00:00:00:00") continue;
                     if (CarriesWifi(a, radios)) { a.Wifi = true; a.WifiCardId = radios[a.Index]; a.Name = "Wi-Fi (Hyper-V)"; }
                     else if (!IsRealCard(a, n.NetworkInterfaceType)) continue;
@@ -2134,6 +2136,18 @@ namespace IPFinder
             }
         }
 
+        // A network change can block a lookup after it was queued. Forget only
+        // this attempt so the next adapter refresh can try again.
+        static bool KeepAttempt(string key, Attempt attempt, bool allowed)
+        {
+            lock (asked)
+            {
+                if (!asked.TryGetValue(key, out var current) || current != attempt) return false;
+                if (!allowed) asked.Remove(key);
+                return allowed;
+            }
+        }
+
         // Ask in the background, once per device + address.
         public static void Start(Device dev, string ip, DeviceTable t, AdapterInfo adapter, bool afterConnect = false)
         {
@@ -2151,13 +2165,10 @@ namespace IPFinder
             // Stop or a new scan discards queued requests. A device can also move while waiting.
             bool StillCurrent()
             {
-                lock (asked)
-                {
-                    if (!asked.TryGetValue(key, out var current) || current != attempt) return false;
-                    if ((!adapter.Wifi || !WifiCards.Changed) && t.StillAt(mac, ip, adapter) && Routes.UsesAdapter(ip, adapter.Index)) return true;
-                    asked.Remove(key);
-                    return false;
-                }
+                // Read Windows' routes outside the queue lock so Stop stays responsive.
+                bool allowed = t.StillAt(mac, ip, adapter) && Routes.UsesAdapter(ip, adapter.Index) &&
+                    (!adapter.Wifi || (!WifiCards.Changed && !NetConfig.OverlapsOtherSubnet(ip, "255.255.255.255", adapter.Id, out _)));
+                return KeepAttempt(key, attempt, allowed);
             }
             Enqueue(() =>
             {
@@ -2169,12 +2180,7 @@ namespace IPFinder
                     bool onvif = false;   // answered ONVIF = it's a camera (or video encoder)
                     try
                     {
-                        if (!StillCurrent() ||
-                            (adapter.Wifi && NetConfig.OverlapsOtherSubnet(ip, "255.255.255.255", adapter.Id, out _)))
-                        {
-                            lock (asked) attempt.Running = false;
-                            return;
-                        }
+                        if (!StillCurrent()) return;
                         names.AddRange(Onvif(ip));
                         onvif = names.Count > 0;
                         if (location != null && StillCurrent()) Add(names, Upnp(location, ip));
@@ -2184,10 +2190,11 @@ namespace IPFinder
                         Log.Write("identify " + ip + ": " + (names.Count > 0 ? string.Join(" | ", names) : "no answer"));
                     }
                     catch (Exception ex) { Log.Write("identify " + ip + " failed: " + ex.Message); }
+                    if (!StillCurrent()) return;
                     bool retry;
                     lock (asked)
                     {
-                        if (!StillCurrent()) return;
+                        if (!KeepAttempt(key, attempt, t.StillAt(mac, ip, adapter))) return;
                         attempt.Found = names.Count > 0;
                         retry = !attempt.Found && attempt.Retry;
                         if (!retry) attempt.Running = false;

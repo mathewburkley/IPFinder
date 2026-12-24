@@ -398,6 +398,7 @@ namespace IPFinder
         readonly IScanner scanner;
         ScanState state = ScanState.Idle;
         List<AdapterInfo> adapters = new List<AdapterInfo>();
+        readonly List<AdapterInfo> activeAdapters = new List<AdapterInfo>();
         string selectedAdapterId, scanAdapterId, connectedKey;
         AdapterInfo scannedWifi;
         bool wifiChanged;
@@ -690,7 +691,9 @@ namespace IPFinder
 
         void RefreshAdapters()
         {
-            adapters = demo ? DemoScanner.FakeAdapters() : AdapterInfo.ListAdapters();
+            activeAdapters.Clear();
+            adapters = demo ? DemoScanner.FakeAdapters() : AdapterInfo.ListAdapters(activeAdapters);
+            if (demo) activeAdapters.AddRange(adapters);
             // Pick Ethernet only at startup (or when the first USB adapter arrives).
             // Keep a missing adapter's ID so a refresh can never silently switch ports.
             if (!blinking && selectedAdapterId == null)
@@ -997,20 +1000,19 @@ namespace IPFinder
             if (now - lastSlow < 0.3) return;
             lastSlow = now;
             if (WifiCards.Changed) CheckWifi();
-            if (now - lastAdapter > 2)
+            bool refresh = now - lastAdapter > 2;
+            if (refresh)
             {
                 RefreshAdapters();
                 if (!demo && !blinking && scanAdapterId != null) RefreshOwnAddresses();
             }
             // A capture or ARP lookup already in progress can finish after a network change.
             var changes = wifiChanged ? null : table.SnapshotIfChanged(ref lastVersion);
-            if (changes != null)
-            {
-                snapshot = changes;
-                if (!demo && state == ScanState.Scanning && scanAdapterId == selectedAdapterId)
-                    foreach (var d in snapshot) Identify.Start(d, ReachableIp(d), table, Current);
-                grid.RefreshRows(snapshot, filter.Text);
-            }
+            if (changes != null) snapshot = changes;
+            // A competing adapter can go away without any new packets from the camera.
+            if ((changes != null || refresh) && !demo && state == ScanState.Scanning && scanAdapterId == selectedAdapterId)
+                foreach (var d in snapshot) Identify.Start(d, ReachableIp(d), table, Current);
+            if (changes != null) grid.RefreshRows(snapshot, filter.Text);
             UpdateAll();
         }
 
@@ -1042,7 +1044,7 @@ namespace IPFinder
         {
             if (!a.Up || !NetConfig.AlreadyReachable(d.PrimaryIp, d.Mask, a)) return WifiConnectNote;
             uint target = U.IpToUint(d.PrimaryIp);
-            if (adapters.Any(other => other.Up && other.Id != a.Id && other.OnLink(target))) return RouteWarning;
+            if (activeAdapters.Any(other => other.Up && other.Id != a.Id && other.OnLink(target))) return RouteWarning;
             return null;
         }
 

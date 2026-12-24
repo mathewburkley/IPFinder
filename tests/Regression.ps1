@@ -466,6 +466,21 @@ try {
     1..100 | ForEach-Object { $queue.Invoke($null, @($lookup)) }
     $waiting = $identify.GetField('waiting', $privateStatic).GetValue($null)
     Assert-Result ($identify.GetField('workers', $privateStatic).GetValue($null) -eq 8 -and $waiting.Count -ge 92) 'At most eight model lookups run together'
+    # All eight workers are held above. Simulate a hidden adapter blocking a
+    # queued request, then disappearing. Discard all work before releasing them.
+    $requests = $identify.GetField('asked', $privateStatic).GetValue($null)
+    $check = $identify.GetMethod('KeepAttempt', $privateStatic)
+    $queuedTable = New-TestTable
+    $queuedTable.Observe($first, '192.0.2.64', 'arpscan')
+    $queued = $queuedTable.Snapshot()[0]
+    $key = "$first 192.0.2.64"
+    $identify::Start($queued, $queued.PrimaryIp, $queuedTable, $link)
+    $firstTry = $requests[$key]
+    Assert-Result ($firstTry -and !$check.Invoke($null, @($key, $firstTry, $false)) -and !$requests.ContainsKey($key)) 'An overlapping adapter leaves a skipped lookup eligible for retry'
+    $identify::Start($queued, $queued.PrimaryIp, $queuedTable, $link)
+    $nextTry = $requests[$key]
+    Assert-Result ($nextTry -and $nextTry -ne $firstTry -and $check.Invoke($null, @($key, $nextTry, $true))) 'The same device can be queued when the overlap clears'
+    Assert-Result (!$check.Invoke($null, @($key, $firstTry, $false)) -and $requests[$key] -eq $nextTry) 'An old worker cannot discard a newer lookup'
     $identify::Reset()
     Assert-Result ($waiting.Count -eq 0) 'Stop discards waiting model lookups'
 } finally { $identify::Reset(); $gate.Set() }
@@ -556,6 +571,14 @@ try {
     $ethernet.Addrs.RemoveAt(1)
     $form.GetMethod('UpdateAll', $instance).Invoke($window, $null)
     Assert-Result ($form.GetField('connect', $instance).GetValue($window).Enabled) 'Unrelated Ethernet subnet is safe'
+    $active = $form.GetField('activeAdapters', $instance).GetValue($window)
+    $hidden = New-Adapter $false @('192.168.1.130') @()
+    $hidden.Id = 'test-vpn'
+    $hidden.Up = $true
+    $active.Add($hidden)
+    Assert-Result (!$form.GetMethod('ReachableIp', $instance).Invoke($window, @($deviceGrid.Selected))) 'Hidden adapter conflicts stay out of the lookup queue'
+    $null = $active.Remove($hidden)
+    Assert-Result ($form.GetMethod('ReachableIp', $instance).Invoke($window, @($deviceGrid.Selected)) -eq '192.168.1.108') 'Removing a hidden adapter permits lookup again'
     $form.GetField('scanAdapterId', $instance).SetValue($window, 'demo-wifi')
     $form.GetMethod('OnConnect', $instance).Invoke($window, @($deviceGrid.Selected))
     $wait = [Diagnostics.Stopwatch]::StartNew()
