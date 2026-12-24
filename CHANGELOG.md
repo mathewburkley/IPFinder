@@ -8,6 +8,7 @@ Download the latest version: https://github.com/mathewburkley/IPFinder/releases/
 ### Fixed
 - Scrollbars now match Dark and Light mode in the device list, device details, switch details and About window. They used to stay white in Dark mode.
 - The Port Locator icon is sharp instead of slightly blurry.
+- The About window mentions Wi-Fi as well as cable.
 
 ## 2.18 (2026-12-24)
 

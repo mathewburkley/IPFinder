@@ -756,7 +756,7 @@ namespace IPFinder
                 }
 
                 const string description =
-                    "Find a camera, panel or controller on your wired connection, or trace a cable to its switch port. " +
+                    "Find a camera, panel or controller by cable or over Wi-Fi, or trace a cable to its switch port. " +
                     "Discovery leaves your laptop's IP settings alone.\n\n" +
                     "IP Finder uses the Windows packet monitor to listen for ARP, DHCP, ONVIF, mDNS, UPnP and LLDP " +
                     "announcements. It also checks common factory-default addresses.";
