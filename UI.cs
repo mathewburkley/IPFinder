@@ -1121,7 +1121,16 @@ namespace IPFinder
                 string msg; bool err = false;
                 try
                 {
-                    if (demo) { Thread.Sleep(1200); NetConfig.AppliedIp = DemoScanner.FakeConnect(ip); NetConfig.AppliedFor = ip; msg = "Connected. Opening " + ip + " in your browser."; }
+                    if (demo)
+                    {
+                        if (!a.Wifi)
+                        {
+                            Thread.Sleep(1200);
+                            NetConfig.AppliedIp = DemoScanner.FakeConnect(ip);
+                            NetConfig.AppliedFor = ip;
+                        }
+                        msg = "Demo connected to " + ip + ".";
+                    }
                     else
                     {
                         var cur = AdapterInfo.Refresh(a.Id);

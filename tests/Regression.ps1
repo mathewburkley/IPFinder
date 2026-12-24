@@ -387,6 +387,14 @@ try {
         $reachable = $form.GetMethod('ReachableIp', $instance).Invoke($window, @($deviceGrid.Selected))
         Assert-Result (([bool]$reachable -eq $case[1]) -and ($form.GetField('connect', $instance).GetValue($window).Enabled -eq $case[1])) "Wi-Fi Connect and model lookup respect device mask $($case[0])"
     }
+    $form.GetField('scanAdapterId', $instance).SetValue($window, 'demo-wifi')
+    $form.GetMethod('OnConnect', $instance).Invoke($window, @($deviceGrid.Selected))
+    $wait = [Diagnostics.Stopwatch]::StartNew()
+    while ($form.GetField('busyConnecting', $instance).GetValue($window) -and $wait.ElapsedMilliseconds -lt 4000) {
+        [Windows.Forms.Application]::DoEvents()
+        Start-Sleep -Milliseconds 20
+    }
+    Assert-Result ($form.GetField('connectedKey', $instance).GetValue($window) -eq $first -and !$net::Pending -and !$net::AppliedIp -and $network.Text -eq 'Network settings unchanged') 'Demo Wi-Fi Connect leaves both adapters unchanged'
     $devices.Clear()
     $deviceGrid.RefreshRows($devices.Snapshot(), '')
     $chosen.SetValue($window, 'demo')
