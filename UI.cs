@@ -44,6 +44,19 @@ namespace IPFinder
             try { DwmSetWindowAttribute(window.Handle, 20, ref dark, sizeof(int)); } catch { }
         }
 
+        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] static extern int SetWindowTheme(IntPtr h, string style, string parts);
+
+        // Windows draws the scrollbars, so our colours don't reach them. Ask for the same dark or
+        // light set that File Explorer uses. If Windows doesn't have it, the bar stays as it was.
+        public static void ApplyScrollBar(Control c)
+        {
+            if (!c.IsHandleCreated) return;
+            try { SetWindowTheme(c.Handle, Dark ? "DarkMode_Explorer" : "Explorer", null); } catch { }
+        }
+
+        // Windows only creates a scrollbar when it's first needed, which can be long after the theme was applied.
+        public static void ThemeScrollBarWhenCreated(Control c) { c.HandleCreated += (s, e) => ApplyScrollBar(c); }
+
         static string FileName => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                                                "IPFinder", "appearance.txt");
 
@@ -346,6 +359,7 @@ namespace IPFinder
             results.Controls.AddRange(new Control[] { emptyTitle, emptyHelp, grid, count });
             inspector.Controls.AddRange(new Control[] { detailsHost, copyIp, connect, connectHint });
             detailsHost.Controls.Add(info);
+            Theme.ThemeScrollBarWhenCreated(detailsHost);
             footer.Controls.AddRange(new Control[] { link, laptop, network, restore });
             scanStatus.TextAlign = network.TextAlign = ContentAlignment.MiddleRight;
             emptyTitle.TextAlign = emptyHelp.TextAlign = toast.TextAlign = ContentAlignment.MiddleCenter;
@@ -405,6 +419,7 @@ namespace IPFinder
             title.ForeColor = filter.ForeColor = emptyTitle.ForeColor = Theme.Ink;
             subtitle.ForeColor = searchHint.ForeColor = magnifier.ForeColor = emptyHelp.ForeColor = count.ForeColor = connectHint.ForeColor = Theme.Muted;
             inspector.BackColor = detailsHost.BackColor = info.BackColor = results.BackColor = searchBox.BackColor = filter.BackColor = Theme.Card;
+            Theme.ApplyScrollBar(detailsHost);
             grid.ApplyTheme();
             ApplySwitchTheme();
             UpdateAll();
@@ -731,6 +746,7 @@ namespace IPFinder
 
                 // Keep OK visible even if a future release has a long list of changes.
                 var body = new Panel { AutoScroll = true, Left = pad, Top = mark.Bottom + Theme.S(16), Width = width - pad };
+                Theme.ThemeScrollBarWhenCreated(body);
                 int y = 0;
                 void AddText(string text, Font font, Color color)
                 {

@@ -52,6 +52,7 @@ namespace IPFinder
             switchNote.Text = "Automatic switch identification requires a managed switch with LLDP or CDP enabled. " +
                 "Unmanaged switches are not supported for automatic identification.\n" +
                 "IP Finder does not verify PoE delivery, cable wiring, or cable integrity.";
+            Theme.ThemeScrollBarWhenCreated(details);
             announcement.Paint += (s, e) => DrawAnnouncement(e.Graphics);
             deviceTab.Click += (s,e) => SelectMode(false);
             switchTab.Click += (s,e) => SelectMode(true);
@@ -216,6 +217,7 @@ namespace IPFinder
         {
             card.BackColor = Theme.Bg;
             portPanel.BackColor = announcement.BackColor = activity.BackColor = details.BackColor = Theme.Card;
+            Theme.ApplyScrollBar(details);
             announcementTitle.ForeColor = activityTitle.ForeColor = details.ForeColor = Theme.Ink;
             nameCaption.ForeColor = portCaption.ForeColor = Theme.Muted;
             hint.ForeColor = switchNote.ForeColor = activityInfo.ForeColor = Theme.Muted;

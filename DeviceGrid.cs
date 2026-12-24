@@ -51,6 +51,7 @@ namespace IPFinder
             Columns[Ip].DefaultCellStyle.Font = Columns[Mac].DefaultCellStyle.Font = Theme.F(10, monospace: true);
             Columns[Status].DefaultCellStyle.Padding = new Padding(Theme.S(21), 0, 0, 0);
             Columns[Status].DefaultCellStyle.Font = Theme.F(9);
+            foreach (var bar in Controls.OfType<ScrollBar>()) Theme.ThemeScrollBarWhenCreated(bar);
             ApplyTheme();
             Resize += (s, e) => FitColumns();
             ColumnHeaderMouseClick += (s, e) => {
@@ -83,6 +84,7 @@ namespace IPFinder
             };
             Columns[Ip].DefaultCellStyle.SelectionForeColor = Theme.Accent;
             Columns[Status].DefaultCellStyle.ForeColor = Theme.Muted;
+            foreach (var bar in Controls.OfType<ScrollBar>()) Theme.ApplyScrollBar(bar);
         }
 
         // On narrow screens the same information fits on two lines per device.
