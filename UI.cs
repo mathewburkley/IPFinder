@@ -266,6 +266,7 @@ namespace IPFinder
         ScrollInfo now;
         int grab = -1;                   // while dragging: how far down the thumb the mouse took hold
         public int HeaderHeight;         // leaves room beside a table's heading row
+        public Action<MouseEventArgs> Wheel;
 
         // Add target to its parent first, so the strip can go on top of it.
         public ScrollStrip(Control target, Action<int> scrollTo)
@@ -340,7 +341,11 @@ namespace IPFinder
         protected override void OnMouseCaptureChanged(EventArgs e) { grab = -1; Invalidate(); }
         protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); Invalidate(); }
         protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); Invalidate(); }
-        protected override void OnMouseWheel(MouseEventArgs e) { if (Range > 0) ScrollBy(-Math.Sign(e.Delta) * Math.Max(1, now.Page / 3)); }
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            if (Wheel != null) { Wheel(e); FollowTarget(null, null); }
+            else if (Range > 0) ScrollBy(-Math.Sign(e.Delta) * Math.Max(1, now.Page / 3));
+        }
 
         protected override void OnPaint(PaintEventArgs e)
         {

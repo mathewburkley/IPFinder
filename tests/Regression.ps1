@@ -184,6 +184,24 @@ try {
     Assert-Result ($grid.Rows[0].Cells[1].Value -eq '192.0.2.9' -and $grid.Selected.Mac -eq $first -and $grid.ExportDevices()[0].Mac -eq $first) 'IP sort keeps the selected device and its tick'
     $grid.RefreshRows((New-TestTable).Snapshot(), '')
     Assert-Result (!$grid.NeedsRetick -and !$grid.TickCount) 'A new scan clears tick history'
+
+    # A wheel notch over the scrollbar must move the same number of rows in both directions.
+    $many = New-TestTable
+    1..100 | ForEach-Object { $many.Observe(('02:00:00:00:01:{0:X2}' -f $_), "192.0.2.$_", 'arpscan') }
+    $null = $grid.Handle
+    $grid.RefreshRows($many.Snapshot(), '')
+    $strip = $grid.Controls | Where-Object { $_.GetType().Name -eq 'ScrollStrip' }
+    $methods = [Reflection.BindingFlags]'Instance,NonPublic'
+    $wheel = $strip.GetType().GetMethod('OnMouseWheel', $methods)
+    foreach ($size in @([Drawing.Size]::new(422,211), [Drawing.Size]::new(790,451))) {
+        $grid.Size = $size
+        $grid.FirstDisplayedScrollingRowIndex = 0
+        $strip.GetType().GetMethod('FollowTarget', $methods).Invoke($strip, @($null, [EventArgs]::Empty))
+        $wheel.Invoke($strip, @([Windows.Forms.MouseEventArgs]::new('None',0,8,75,-120)))
+        $down = $grid.FirstDisplayedScrollingRowIndex
+        $wheel.Invoke($strip, @([Windows.Forms.MouseEventArgs]::new('None',0,8,75,120)))
+        Assert-Result (($down -gt 0 -or [Windows.Forms.SystemInformation]::MouseWheelScrollLines -eq 0) -and $grid.FirstDisplayedScrollingRowIndex -eq 0) "Scrollbar wheel returns to the same row at $size"
+    }
 }
 finally { $grid.Dispose() }
 

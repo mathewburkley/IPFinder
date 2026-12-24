@@ -52,7 +52,8 @@ namespace IPFinder
             Columns[Status].DefaultCellStyle.Padding = new Padding(Theme.S(21), 0, 0, 0);
             Columns[Status].DefaultCellStyle.Font = Theme.F(9);
             foreach (var bar in Controls.OfType<ScrollBar>()) Theme.ThemeScrollBarWhenCreated(bar);
-            new ScrollStrip(VerticalScrollBar, ScrollToPixel) { HeaderHeight = ColumnHeadersHeight };
+            // Let the grid handle wheel notches in whole rows, just as it does over the cells.
+            new ScrollStrip(VerticalScrollBar, ScrollToPixel) { HeaderHeight = ColumnHeadersHeight, Wheel = OnMouseWheel };
             ApplyTheme();
             Resize += (s, e) => FitColumns();
             ColumnHeaderMouseClick += (s, e) => {
