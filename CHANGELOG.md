@@ -3,6 +3,17 @@
 What changed in each version of IP Finder. Newest first.
 Download the latest version: https://github.com/mathewburkley/IPFinder/releases/latest
 
+## 2.22 (2026-12-24)
+
+### Fixed
+- If a router answers ARP for a camera, IP Finder can separate the camera's IP and model from the router as more replies arrive.
+- Camera tracking uses the laptop's current Ethernet subnet after DHCP or Connect changes its address.
+- Connect stops if Windows can't check whether a temporary Ethernet address is in use.
+- If Connect fails after setting a temporary IP, IP Finder tries to put Ethernet back as it was just before that attempt. If it can't confirm the settings, it keeps the backup and asks you to press Restore.
+- Connect rechecks the selected device even when its MAC address is still unknown.
+- Wi-Fi model lookup and Connect check the latest camera mask. During a scan, skipped lookups retry when an overlapping network disconnects.
+- Dragging the device list's scrollbar moves evenly in both directions and shows the whole last row.
+
 ## 2.21 (2026-12-24)
 
 ### Fixed

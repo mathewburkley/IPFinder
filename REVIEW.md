@@ -158,6 +158,21 @@ The offline tests can't change a real adapter, so check these by hand before rel
 - Give a device the same IP as the laptop's Wi-Fi. It should show **Duplicate IP** with Connect
   disabled. Turn Wi-Fi off: the warning clears within a few seconds.
 
+## 2.22 checks (camera tracking and failed connections)
+
+- Start an Ethernet scan on a link-local address, then let DHCP or Connect change it.
+  Change the camera's IP within the new subnet. Check that one row follows the camera.
+- On a test switch with proxy ARP, check that a camera replying before the router announces
+  itself keeps its own name and IP. Repeat with two cameras of the same model.
+- On an isolated bench, compare the Ethernet settings before and after a Connect that fails
+  because Windows prefers another adapter. Repeat after a successful Connect to a different
+  camera. The failed attempt should leave the first connection usable. Restore should still
+  return the laptop to its original settings. Check both DHCP and static configurations.
+- With Wi-Fi selected, remove an overlapping test network while scanning. Model lookup
+  should resume without a new scan. Repeat with a virtual adapter.
+- Slowly drag the device scrollbar down and back to the starting point, then to the bottom.
+  Check that the starting row stays the same and the last row is fully visible.
+
 ## 2.21 checks (adapter and Wi-Fi safety)
 
 - Unplug the selected USB adapter before pressing Discover Devices. Check that discovery waits

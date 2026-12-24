@@ -26,6 +26,8 @@ end of a cable. Discovery leaves the laptop's IP address alone.
    temporarily put your laptop on the device's subnet. The bottom bar shows the selected adapter's
    connection and local IP. If you see **Network settings modified**, select **Restore**
    on either tab or close IP Finder with the **X** to restore the saved settings.
+   If Connect fails after changing Ethernet, IP Finder tries to undo just that attempt. If a
+   previous connection was working, **Restore** still takes you back to the original settings.
 
 ### Searching over Wi-Fi
 
@@ -40,7 +42,7 @@ end of a cable. Discovery leaves the laptop's IP address alone.
 - Connect never changes Wi-Fi settings. If the device reports its mask, both ends must be on
   each other's subnet. A new device on a factory-default address usually needs a cable.
 - If another adapter covers the same device address, IP Finder skips Wi-Fi model lookup and blocks
-  Connect. Check which network you need and disconnect the other one before scanning again.
+  Connect. This includes VPNs. If the overlap clears during the scan, model lookup retries automatically.
 - Guest networks often stop devices from seeing each other, so the list may be empty. Devices behind
   a Wi-Fi extender can share one MAC address, so some may be missing.
 
@@ -80,7 +82,7 @@ restart the laptop.
   addresses (Hikvision, Dahua, Axis, Mercury, etc.) by raw ARP. On Wi-Fi it checks the
   laptop's own network instead.
 - A single ARP reply can identify a quiet device. If the same MAC answers for several addresses,
-  IP Finder waits for the device's own traffic to confirm which address it uses.
+  IP Finder waits for more evidence. A camera can appear by IP alone until its MAC is confirmed.
 - Shows **Gateway** when a device reports it. **Looking for** shows a recent address the
   device asked about, including an address it is checking before use. **Duplicate IP** lists
   the other MAC addresses using the same main IP, or says when your laptop is using it.
